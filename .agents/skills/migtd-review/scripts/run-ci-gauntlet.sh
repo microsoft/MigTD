@@ -264,7 +264,7 @@ fi
 # ============================================================ STAGE: emu
 # Mirrors .github/workflows/integration-emu.yml. Some scenarios run an
 # explicit `cargo build` *before* migtdemu.sh; others let migtdemu.sh
-# build internally. Also retain the downstream CoRIM rebind regression.
+# build internally. CoRIM rebinding is also covered.
 if stage_should_run emu; then
     banner emu
 

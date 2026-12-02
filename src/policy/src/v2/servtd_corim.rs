@@ -2,11 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 
-//! CoRIM-based hash endorsement: decodes the signed TCB-mapping CoRIM generated
-//! during a MigTD production release (referred to as the "producer" below) and
-//! resolves a `tdinfo_hash` to a [`ServtdLookup`] (the MigTD ISV SVN). This is
-//! the only alternative to the legacy JSON collateral; the legacy path stays
-//! unchanged from the one-hash redesign.
+//! CoRIM-based hash endorsement: decodes the signed TCB-mapping CoRIM and
+//! resolves a `tdinfo_hash` to a [`ServtdLookup`] (the MigTD ISV SVN).
 //!
 //! # One document
 //!
@@ -76,8 +73,7 @@ use crate::{
 // ---- MigTD CoRIM wire-format constants -----------------------------------
 
 /// Component class for the TCB Mapping: `class = { vendor: "Intel",
-/// model: "TDX" }` (no `class-id`). The producer switched from a shared
-/// class-id UUID to this vendor/model class.
+/// model: "TDX" }` (no `class-id`).
 pub const CLASS_VENDOR: &str = "Intel";
 /// See [`CLASS_VENDOR`].
 pub const CLASS_MODEL: &str = "TDX";
@@ -227,9 +223,7 @@ fn verify_and_extract_payload(
         return Err(PolicyError::SignatureVerificationFailed);
     }
 
-    // Only ECDSA-P384/SHA-384 is supported by the crypto crate. Accept both
-    // the deprecated polymorphic ES384 (-35, what the producer emits today)
-    // and its fully-specified RFC 9864 replacement ESP384 (-51).
+    // ES384 (-35) and ESP384 (-51) both use ECDSA-P384/SHA-384.
     match envelope.protected.alg {
         CoseAlgorithm::Es384 | CoseAlgorithm::Esp384 => {}
         _ => return Err(PolicyError::SignatureVerificationFailed),
@@ -443,7 +437,7 @@ pub(super) mod test {
         },
     };
 
-    /// Producer's (mislabeled) digest alg id — see the SHA-256/SHA-384 gap.
+    /// SHA-256 label used to exercise digest-value lookup with 48-byte test hashes.
     const SHA256_ALG: i64 = 1;
 
     const EMULATION_COSE: &[u8] = include_bytes!("../../test/policy_v2/corim/tcb_mapping.corim");
@@ -755,8 +749,7 @@ pub(super) mod test {
         )
     }
 
-    /// Build a TCB Mapping CoRIM mirroring `TcbMappingCorim::add_release`:
-    /// a reference-triple plus a CES triple per `(hash, svn)`.
+    /// Build a TCB Mapping CoRIM with a reference/CES pair per `(hash, svn)`.
     pub(crate) fn build_tcb_mapping(entries: &[(Vec<u8>, u16)]) -> Vec<u8> {
         let entries: Vec<_> = entries
             .iter()

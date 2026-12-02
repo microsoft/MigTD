@@ -75,6 +75,9 @@ Rules for every AI-assisted change.
 - Prove odd code is redundant before changing it.
 - Preserve load-bearing workarounds.
 - Keep their explanatory comments.
+- Keep code comments focused on current behavior, invariants, and necessary
+  rationale. Remove revision-history narration and stale implementation claims;
+  keep change history in Git. Preserve explanations of required workarounds.
 - Never grow a buffer to mask a bug.
 
 ## Setup and build

@@ -351,6 +351,7 @@ Some bugs surface in MigTD but live in submodules (`deps/td-shim`, `deps/spdm-rs
 
 - **Don't fix unrelated pre-existing issues** uncovered during review unless they are *directly coupled* to the change. If a pre-existing fmt/style issue blocks `cargo fmt --check` for your commit, fix it as a **separate** standalone commit with a clear "pre-existing; not caused by this series" note in the body — do not bundle it into a behavioural commit.
 - **Don't churn formatting/lint across the codebase**. `cargo fmt` only touches files you've already modified; do not run it repo-wide.
+- **Don't narrate revision history in code comments.** Review comments in touched code for "used to", "switched from", superseded implementations, and when code changed. Remove that narration and stale claims; document only current behavior, invariants, and necessary rationale. Keep change history in Git. Preserve documentation of currently supported formats, and explanations and issue references for required workarounds.
 - **Don't add `.clawpatch/` or `.copilot-review-issues/` to source control** — they are gitignored.
 - **Don't "fix" code that looks redundant without proving it is redundant.** See §1's discussion of `event_log::get_event_log()`. The standard test is: revert your fix, run the EMU integration tests; if they break, the code was load-bearing.
 - **Don't trust local symptoms when CI tells a different story.** A `SignatureVerificationFailed` locally on Ubuntu 24.04 can mask an entirely unrelated regression (or vice versa).

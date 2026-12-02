@@ -160,7 +160,7 @@ def generate(policy_path, mapping_path):
         digest = bytes.fromhex(measurements["servtdInfoHash"])
         if len(digest) != 48:
             raise ValueError("TCB mapping requires 48-byte hashes")
-        # Match the producer's existing algorithm-ID convention.
+        # Exercise digest-value lookup with a SHA-256 label on a 48-byte hash.
         mval = {2: [[1, digest]]}
         # SERVTD_ATTR mask: raw-value (key 4), #6.560 of 8 little-endian bytes;
         # absent means 0.
