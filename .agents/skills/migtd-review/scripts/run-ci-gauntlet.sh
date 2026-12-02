@@ -362,7 +362,7 @@ if stage_should_run emu; then
     step corim-migration ./migtdemu.sh --policy-v2 \
         --policy-file ./target/emu-corim-policy.json \
         --signer-anchor-file ./src/policy/test/policy_v2/corim/signer_anchor.bin \
-        --src-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping.corim \
+        --src-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_shared.corim \
         --dst-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_san_mismatch.corim \
         --mock-report --both --no-sudo --log-level info
     step corim-migration__verify verify_corim_runtime migration \
@@ -377,7 +377,7 @@ if stage_should_run emu; then
     step spdm-corim-identity ./migtdemu.sh --policy-v2 \
         --policy-file ./target/emu-corim-identity-policy.json \
         --signer-anchor-file ./src/policy/test/policy_v2/corim/signer_anchor.bin \
-        --src-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping.corim \
+        --src-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_shared.corim \
         --dst-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_no_san.corim \
         --mock-report --features spdm_attestation --both --no-sudo --log-level info
     step spdm-corim-identity__verify verify_corim_runtime migration \
