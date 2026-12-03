@@ -37,11 +37,14 @@ On a completely fresh checkout, `cargo fmt --check` can fail to resolve
 After preparation, bootstrap it with:
 
 ```bash
-SPDM_CONFIG="$PWD/config/spdm_config.json" cargo check -p spdmlib --features chunk-cap
+SPDM_CONFIG="$PWD/config/spdm_config.json" cargo check -p spdmlib \
+    --no-default-features --features chunk-cap
 ```
 
 The repository's SPDM configuration requires `chunk-cap`; without it,
 `spdmlib/build.rs` rejects the configured transport buffer sizes.
+Disable the default features so this bootstrap does not select the unused
+upstream `ring` provider.
 
 For device-specific library Clippy checks, select `-p migtd --lib` with
 `--no-default-features` and the intended feature set, not `--workspace`.
