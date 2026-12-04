@@ -3,15 +3,17 @@ type: Reference
 title: MigTD static SymCrypt integration (PoC)
 description: Where MigTD selects its crypto providers, which native interfaces the bridge exposes, and which runtime services the firmware must supply.
 tags: [crypto, symcrypt, ffi, firmware, spdm, tls, td-shim]
-timestamp: 2026-12-04T21:41:51+00:00
+timestamp: 2026-12-04T22:19:20+00:00
 ---
 
 # MigTD static SymCrypt integration (PoC)
 
 The POC replaces the patched `ring` backend in selected MigTD firmware and native
-image/signing-tool paths with a separate Rust SDK backed by statically linked
-native SymCrypt. The SDK provides `no_std` wrappers and SPDM/TLS adapters; the
-upstream SymCrypt C/assembly implementation remains unmodified.
+image/signing-tool paths with a separate `no_std` Rust SDK. **No upstream
+SymCrypt C or assembly source is patched.** The [SDK build][native-build]
+statically links new C code alongside it: the `sc_*` bridge lets Rust call
+native cryptographic operations, and the [environment adapter][native-env]
+lets native SymCrypt call back for platform services.
 
 Start with [provider selection](#where-migtd-selects-the-crypto-library) to
 find the code that differs from ring. The [forward interface](#forward-interface-rust-calls-the-bridge-the-bridge-calls-symcrypt)
@@ -303,22 +305,50 @@ MigTD spdm::init_crypto()
 
 ### Reverse interface: what native code needs from MigTD
 
-Firmware installs **three Rust function pointers** in the [SDK `Platform`][sdk-platform]:
-`cpuid`, `entropy`, and `fatal`. The [td-shim patch][shim-patch] supplies the
-`&'static Platform`; reinstalling that same instance is idempotent, but replacing
-it is an error. MigTD does **not** implement the C hooks itself. The [C environment
-adapter][native-env] implements SymCrypt's hooks, and the SDK supplies the
-`symcrypt_rs_*` shims. No callback may re-enter initialization or unwind through C.
+There are two distinct steps. **SymCrypt calls named C functions; it never
+receives a Rust callback table.**
+
+1. **At link time, the SDK supplies the C functions.** Its [environment
+   adapter][native-env] uses the [upstream macro][native-env-macro]
+   `SYMCRYPT_ENVIRONMENT_DEFS(RustStatic)` to route calls such as `SymCryptFatal`
+   to `SymCryptFatalEnvRustStatic`. The same adapter defines other hooks, such
+   as `SymCryptCallbackRandom`, directly. The linker resolves these names
+   without changing the native callers.
+2. **At boot, firmware supplies the Rust functions.** The [td-shim
+   patch][shim-patch] calls `initialize_with_platform(&PLATFORM)` before
+   `sc_init()`. The [SDK][sdk-platform] stores that static table for the
+   lifetime of the linked instance. It contains exactly three function
+   pointers: `cpuid`, `entropy`, and `fatal`. The adapter calls the SDK's
+   `symcrypt_rs_*` C ABI entry points, which use those functions when needed.
+   Reinstalling the same table is idempotent; replacing it is an error.
+   No callback may re-enter initialization or unwind through C.
 
 | Service | Native hook and SDK implementation | Firmware obligation / failure behavior |
 | --- | --- | --- |
 | CPU features | `SymCryptCpuidExFuncEnvRustStatic` calls `symcrypt_rs_cpuid`. | Supply `cpuid: fn(u32, u32) -> [u32; 4]`: return EAX, EBX, ECX, EDX for the requested leaf/subleaf. Report the TD's actual features. Initialization requires SSE2/SSSE3; AES-GCM and the DRBG also require AES-NI and PCLMULQDQ. No software AES fallback. |
-| Randomness | `SymCryptCallbackRandom` calls `symcrypt_rs_random`. Its `random::fill` obtains platform entropy, then calls `sc_random`. | Supply `entropy: fn(&mut [u8]) -> Result<()>`. Each nonempty request needs a fresh 48-byte DRBG seed: at least 256 bits of entropy plus a fresh 128-bit nonce. td-shim checks RDSEED success per word, retries a bounded number of times, then wipes and fails; no RDRAND, VMM or software fallback. The SDK wipes the seed/state. |
-| Fatal error | `SymCryptFatalEnvRustStatic` calls `symcrypt_rs_fatal`. | Supply `fatal: fn(u32) -> !`; td-shim disables interrupts and halts. Public random fill returns an error and wipes output. Inside native key operations a random callback failure is **fatal** because some native callers cannot propagate it. |
+| Randomness | `SymCryptCallbackRandom` calls `symcrypt_rs_random` (example below). | Supply `entropy: fn(&mut [u8]) -> Result<()>`. Each nonempty request needs a fresh 48-byte DRBG seed: at least 256 bits of entropy plus a fresh 128-bit nonce. td-shim checks RDSEED success per word, retries a bounded number of times, then wipes and fails; no RDRAND, VMM or software fallback. The SDK wipes the seed/state. |
+| Fatal error | `SymCryptFatalEnvRustStatic` calls `symcrypt_rs_fatal`. | Supply `fatal: fn(u32) -> !`; td-shim disables interrupts and halts without returning to native code. |
 | Memory | `SymCryptCallbackAlloc` / `SymCryptCallbackFree` call `symcrypt_rs_alloc` / `symcrypt_rs_free`. | Provide a working Rust global allocator **before** initialization, not two extra `Platform` callbacks. The SDK requests aligned, zeroed storage, returns null on allocation failure and wipes the allocation before freeing it. |
 | Locking | `SymCryptCallbackAllocateMutexFastInproc`, `SymCryptCallbackAcquireMutexFastInproc`, `SymCryptCallbackReleaseMutexFastInproc`, `SymCryptCallbackFreeMutexFastInproc` | No firmware mutex callback. The C adapter implements an atomic spin lock using SDK-allocated storage. Interrupt handlers must not call crypto. |
 | SIMD state | `SymCryptSaveXmmEnvRustStatic` / `SymCryptRestoreXmmEnvRustStatic` are no-ops; the environment masks AVX and rejects YMM/ZMM save/restore. | Enable SSE and preserve XMM across the ABI, interrupts, exceptions and context switches. The td-shim handler saves x87/MXCSR/XMM in an aligned 512-byte FXSAVE area, restores it and wipes the save area. |
 | Native stack guard | Freestanding archive references use `symcrypt_rs_stack_chk_guard` / `symcrypt_rs_stack_chk_fail`; failure calls the SDK fatal hook. | Even hash-only startup needs entropy: the SDK obtains 48 bytes and installs a nonzero private guard **before** the first native call. This does not seed or replace QVL/SGXSSL's guard. |
+
+**Example: native EC key generation requests random bytes.** The native caller
+supplies the output buffer. Firmware supplies the *seed*, not the output:
+
+```text
+SymCrypt key generation requests randomness
+  -> SymCryptCallbackRandom(buffer, length)       SDK C environment adapter
+     -> symcrypt_rs_random -> random::fill        SDK Rust
+        1. platform.entropy(seed)                 td-shim fills 48 bytes via RDSEED
+        2. sc_random(seed, buffer, length)        native AES-CTR DRBG fills the original buffer
+```
+
+On failure, the [Rust fill operation][sdk-random] wipes the output and returns
+an error. A direct Rust caller can handle that error. On the native callback
+path, however, some arithmetic routines do not check the random callback's
+status. The C adapter therefore calls `SymCryptFatal`, which reaches firmware's
+`fatal` handler rather than letting key generation continue.
 
 The clock (`crypto::unix_time: fn() -> Option<u64>`) and MigTD's SPDM private-key
 signer are **protocol callbacks**, not native environment hooks. Missing required
@@ -444,8 +474,10 @@ adds `#![no_std]`.
 [sdk-ffi]: https://github.com/haitaohuang/rust-symcrypt-static/blob/52a32af1703584dd0bcd688ed38cf561d470b9ef/crates/symcrypt-static-sys/src/lib.rs
 [sdk-native]: https://github.com/haitaohuang/rust-symcrypt-static/tree/52a32af1703584dd0bcd688ed38cf561d470b9ef/crates/symcrypt-static-sys/native
 [sdk-platform]: https://github.com/haitaohuang/rust-symcrypt-static/blob/52a32af1703584dd0bcd688ed38cf561d470b9ef/crates/symcrypt-core/src/platform.rs
+[sdk-random]: https://github.com/haitaohuang/rust-symcrypt-static/blob/52a32af1703584dd0bcd688ed38cf561d470b9ef/crates/symcrypt-core/src/random.rs
 [sdk-spdm]: https://github.com/haitaohuang/rust-symcrypt-static/blob/52a32af1703584dd0bcd688ed38cf561d470b9ef/crates/spdm-crypto-symcrypt/src/lib.rs
 [native-header]: https://github.com/microsoft/SymCrypt/blob/286762b7730e2b780678f5ab11fef2b1bad639e0/inc/symcrypt.h
+[native-env-macro]: https://github.com/microsoft/SymCrypt/blob/286762b7730e2b780678f5ab11fef2b1bad639e0/inc/symcrypt_internal.h#L3242
 [shim-patch]: ../../sh_script/patches/td-shim-symcrypt.patch
 [spdm-patch]: ../../sh_script/patches/spdm-symcrypt-provider.patch
 [native-ecc]: https://github.com/haitaohuang/rust-symcrypt-static/blob/52a32af1703584dd0bcd688ed38cf561d470b9ef/crates/symcrypt-static-sys/native/ecc.c
