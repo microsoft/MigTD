@@ -204,8 +204,7 @@ generate_signed_corim() {
                 "triples": {
                     "reference-triples": ($mappings | map({
                         "ref-env": {
-                            "class": {"vendor": "Intel", "model": "TDX"},
-                            "instance": {"type": "bytes", "value": "bWlncmF0aW9uLXRk"}
+                            "class": {"vendor": "Intel", "model": "TDX"}
                         },
                         "ref-claims": [{
                             "value": {"digests": [[7, .hash]]}
@@ -214,8 +213,7 @@ generate_signed_corim() {
                     "conditional-endorsement-series-triples": [{
                         "common-condition": {
                             "environment": {
-                                "class": {"vendor": "Intel", "model": "TDX"},
-                                "instance": {"type": "bytes", "value": "bWlncmF0aW9uLXRk"}
+                                "class": {"vendor": "Intel", "model": "TDX"}
                             },
                             "claims-list": []
                         },
