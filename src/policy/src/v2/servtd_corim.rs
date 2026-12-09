@@ -9,9 +9,8 @@
 //!
 //! The producer emits a single signed **TCB Mapping CoRIM**
 //! (`SERVTD_INFO_HASH -> isvsvn`), which MigTD carries in its CFV. Each
-//! authorized release contributes two triples in the shared `migration-td`
-//! environment (`class = { vendor: "Intel", model: "TDX" }`,
-//! `instance = #6.560("migration-td")`):
+//! authorized release contributes two triples in the class-wide Intel/TDX
+//! environment (`class = { vendor: "Intel", model: "TDX" }`, no `instance`):
 //!
 //! * a `reference-triple` whose single `MeasurementMap.mval.digests[0]` is
 //!   the ServTD info hash (authenticity), and
@@ -29,7 +28,7 @@
 //!
 //! The same signed CoRIM may contain a separate CoMID with named initial/current
 //! conditional endorsements for CVM attestation. MigTD does not use those
-//! endorsements or compare their phase catalogs: only the instance-qualified
+//! endorsements or compare their phase catalogs: only the instance-free
 //! reference/CES mapping above populates its lookup cache. The entire signed
 //! document remains authenticated and structurally validated.
 //!
@@ -77,10 +76,6 @@ use crate::{
 pub const CLASS_VENDOR: &str = "Intel";
 /// See [`CLASS_VENDOR`].
 pub const CLASS_MODEL: &str = "TDX";
-
-/// Instance bytes for the TCB Mapping environment
-/// (`environment.instance = #6.560("migration-td")`).
-pub const MIGRATION_TD_INSTANCE_BYTES: &[u8] = b"migration-td";
 
 /// Decoded CoRIM servtd collateral: the TCB Mapping document (hash -> svn).
 pub struct ServtdCorim {
@@ -275,10 +270,8 @@ fn has_cwt_time_claims(claims: Option<&CwtClaims>) -> bool {
 
 // ---- Environment matching --------------------------------------------------
 
-/// Return whether both class and instance identify the migration-TD environment.
+/// Match class-wide TDX mappings, not endorsements scoped to a specific instance.
 fn is_migration_td_environment(env: &EnvironmentMap) -> bool {
-    use corim::types::common::InstanceIdChoice;
-
     let class_ok = env
         .class
         .as_ref()
@@ -287,12 +280,7 @@ fn is_migration_td_environment(env: &EnvironmentMap) -> bool {
         })
         .unwrap_or(false);
 
-    let instance_ok = matches!(
-        env.instance.as_ref(),
-        Some(InstanceIdChoice::Bytes(b)) if b.as_slice() == MIGRATION_TD_INSTANCE_BYTES
-    );
-
-    class_ok && instance_ok
+    class_ok && env.instance.is_none()
 }
 
 // ---- TCB Mapping (CES) helpers --------------------------------------------
@@ -692,9 +680,7 @@ pub(super) mod test {
     fn migration_td_env() -> EnvironmentMap {
         EnvironmentMap {
             class: Some(class()),
-            instance: Some(InstanceIdChoice::Bytes(
-                MIGRATION_TD_INSTANCE_BYTES.to_vec(),
-            )),
+            instance: None,
             group: None,
         }
     }
@@ -912,6 +898,43 @@ pub(super) mod test {
         let tcb = build_tcb_mapping(&[(hash(0xAA), 5)]);
         let provider = ServtdCorim::decode(&tcb, 0).expect("decode");
         assert!(provider.lookup_by_tdinfo_hash(&[0xAA; 32]).is_none());
+    }
+
+    #[test]
+    fn unrelated_classes_and_instance_scoped_mappings_are_ignored() {
+        let mut no_class = migration_td_env();
+        no_class.class = None;
+        no_class.instance = Some(InstanceIdChoice::Bytes(vec![0x11; 16]));
+        let mut other_vendor = migration_td_env();
+        other_vendor.class.as_mut().unwrap().vendor = Some("Other".into());
+        let mut other_model = migration_td_env();
+        other_model.class.as_mut().unwrap().model = Some("Other".into());
+        let mut instance_scoped = migration_td_env();
+        instance_scoped.instance = Some(InstanceIdChoice::Bytes(vec![0x11; 16]));
+
+        for environment in [no_class, other_vendor, other_model, instance_scoped] {
+            let mut condition = ces_triple(&hash(0xBB), 7).condition().clone();
+            condition.environment = environment.clone();
+            let comid = ComidBuilder::new(TagIdChoice::Text("scoped-mapping".into()))
+                .add_reference_triple(ref_triple(&hash(0xAA)))
+                .add_conditional_endorsement_series(ces_triple(&hash(0xAA), 5))
+                .add_reference_triple(ReferenceTriple::new(
+                    environment,
+                    vec![digest_measurement(&hash(0xBB), 0)],
+                ))
+                .add_conditional_endorsement_series(ConditionalEndorsementSeriesTriple::new(
+                    condition,
+                    ces_triple(&hash(0xBB), 7).series().to_vec(),
+                ))
+                .build()
+                .unwrap();
+            let provider = ServtdCorim::decode(&build_corim(vec![comid]), 0).unwrap();
+            assert_eq!(
+                provider.lookup_by_tdinfo_hash(&hash(0xAA)).unwrap().isvsvn,
+                5
+            );
+            assert!(provider.lookup_by_tdinfo_hash(&hash(0xBB)).is_none());
+        }
     }
 
     #[test]

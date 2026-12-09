@@ -129,7 +129,10 @@ enrolls the file.
 - The payload is a CoRIM (`#6.501`) holding CoMID tags (`#6.506`). Each
   authorized release adds a `reference-triple` and a
   `conditional-endorsement-series` triple in the environment
-  `class = {vendor "Intel", model "TDX"}`, `instance = #6.560("migration-td")`.
+  `class = {vendor "Intel", model "TDX"}`, with no `instance`.
+  These are class-wide software-release mappings. CoRIM's optional `instance`
+  identifies a particular Target Environment instance, not a shared software
+  role such as MigTD.
   The measurement is `mval.digests[0]` = the 48-byte servTD info hash. The
   series record selects that digest and adds `mval.svn` = the exact `isvsvn`.
 - A non-zero `SERVTD_ATTR` mask is carried as `mval.raw-value` (key 4) of the
@@ -141,7 +144,7 @@ enrolls the file.
 
 One CoRIM may contain two separate CoMIDs under the same `COSE_Sign1` signature:
 
-- The MigTD CoMID uses the existing instance-qualified reference/CES format
+- The MigTD CoMID uses the instance-free reference/CES format
   above, with unnamed measurements mapping `(hash, SERVTD_ATTR)` to SVN.
 - The CVM CoMID retains named conditional endorsements in the generic
   `{vendor "Intel", model "TDX"}` environment, without an instance:
@@ -151,8 +154,8 @@ One CoRIM may contain two separate CoMIDs under the same `COSE_Sign1` signature:
 
 MigTD consumes only its reference/CES mappings. It does not interpret the CVM
 rules, require matching initial/current catalogs, or merge their values into
-its cache. CoMID tag IDs are descriptive; the existing triple type and
-`migration-td` environment select the MigTD mapping. A named-only CoRIM
+its cache. CoMID tag IDs are descriptive; the reference/CES triple type and
+instance-free Intel/TDX environment select the MigTD mapping. A named-only CoRIM
 therefore supplies no MigTD lookup entries.
 
 The producer generates both CoMIDs from the same release list and signs the
