@@ -28,9 +28,11 @@
 //!
 //! The same signed CoRIM may contain a separate CoMID with named initial/current
 //! conditional endorsements for CVM attestation. MigTD does not use those
-//! endorsements or compare their phase catalogs: only the instance-free
-//! reference/CES mapping above populates its lookup cache. The entire signed
-//! document remains authenticated and structurally validated.
+//! endorsements or compare their phase catalogs: only the Intel/TDX
+//! reference/CES mapping above populates its lookup cache. Imported environments
+//! may include an instance; a reference and its CES condition must have equal
+//! environments. The entire signed document remains authenticated and
+//! structurally validated.
 //!
 //! # `no_std`
 //!
@@ -270,17 +272,14 @@ fn has_cwt_time_claims(claims: Option<&CwtClaims>) -> bool {
 
 // ---- Environment matching --------------------------------------------------
 
-/// Match class-wide TDX mappings, not endorsements scoped to a specific instance.
+/// Select Intel/TDX mappings without constraining the optional instance.
 fn is_migration_td_environment(env: &EnvironmentMap) -> bool {
-    let class_ok = env
-        .class
+    env.class
         .as_ref()
         .map(|c| {
             c.vendor.as_deref() == Some(CLASS_VENDOR) && c.model.as_deref() == Some(CLASS_MODEL)
         })
-        .unwrap_or(false);
-
-    class_ok && env.instance.is_none()
+        .unwrap_or(false)
 }
 
 // ---- TCB Mapping (CES) helpers --------------------------------------------
@@ -901,7 +900,7 @@ pub(super) mod test {
     }
 
     #[test]
-    fn unrelated_classes_and_instance_scoped_mappings_are_ignored() {
+    fn unrelated_classes_are_ignored() {
         let mut no_class = migration_td_env();
         no_class.class = None;
         no_class.instance = Some(InstanceIdChoice::Bytes(vec![0x11; 16]));
@@ -909,10 +908,7 @@ pub(super) mod test {
         other_vendor.class.as_mut().unwrap().vendor = Some("Other".into());
         let mut other_model = migration_td_env();
         other_model.class.as_mut().unwrap().model = Some("Other".into());
-        let mut instance_scoped = migration_td_env();
-        instance_scoped.instance = Some(InstanceIdChoice::Bytes(vec![0x11; 16]));
-
-        for environment in [no_class, other_vendor, other_model, instance_scoped] {
+        for environment in [no_class, other_vendor, other_model] {
             let mut condition = ces_triple(&hash(0xBB), 7).condition().clone();
             condition.environment = environment.clone();
             let comid = ComidBuilder::new(TagIdChoice::Text("scoped-mapping".into()))
@@ -934,6 +930,35 @@ pub(super) mod test {
                 5
             );
             assert!(provider.lookup_by_tdinfo_hash(&hash(0xBB)).is_none());
+        }
+    }
+
+    #[test]
+    fn optional_instance_requires_matching_reference_environment() {
+        let instance = Some(InstanceIdChoice::Bytes(vec![0x11; 16]));
+        for reference_instance in [instance.clone(), None] {
+            let mut reference = ref_triple(&hash(0xAA));
+            reference.0.instance = reference_instance.clone();
+            let mut series = ces_triple(&hash(0xAA), 5);
+            series.0.environment.instance = instance.clone();
+            let comid = ComidBuilder::new(TagIdChoice::Text("instance-mapping".into()))
+                .add_reference_triple(reference)
+                .add_conditional_endorsement_series(series)
+                .build()
+                .unwrap();
+            let result = ServtdCorim::decode(&build_corim(vec![comid]), 0);
+            if reference_instance == instance {
+                assert_eq!(
+                    result
+                        .unwrap()
+                        .lookup_by_tdinfo_hash(&hash(0xAA))
+                        .unwrap()
+                        .isvsvn,
+                    5
+                );
+            } else {
+                assert!(matches!(result, Err(PolicyError::InvalidServtdTcbMapping)));
+            }
         }
     }
 

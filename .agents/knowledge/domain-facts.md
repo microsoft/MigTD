@@ -44,7 +44,9 @@ timestamp: 2026-07-26T00:14:16+00:00
 - Mapping lookup keys include `SERVTD_ATTR`. Use the validated current mask
   for current evidence and `INIT_ATTR` for the initial hash. A missing JSON
   `servtdAttr` or CoRIM `raw_value` means zero, not a wildcard for other masks.
-  MigTD consumes only instance-free Intel/TDX reference/CES mappings. Separate CVM
+  MigTD selects Intel/TDX reference/CES mappings without requiring or forbidding
+  an instance identifier. Reference and CES environments must match, including
+  any instance value. Generated release mappings omit instances. Separate CVM
   named initial/current CoMIDs are authenticated but do not populate the cache
   or undergo phase-catalog comparison (`doc/policy_v2.md`).
 - MigTD hash mappings are cumulative and append-only. A hash's SVN is immutable,
