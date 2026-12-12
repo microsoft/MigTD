@@ -15,6 +15,7 @@ revision narratives in `decisions-log.md`, not in the reference documents.
 
 * [MigTD Domain Facts](domain-facts.md) - Trust model, signer anchors and MROWNER semantics, one-hash/CoRIM lookup, verifiers, vmcall invariants, and heap sizing.
 * [MigTD Architecture Overview (Azure Build)](architecture-overview.md) - Layered/component diagrams, kernel-free boot, dispatcher/migration/SPDM/rebind sequences, an alternate RA-TLS view, policy-v2 trust, and IGVM build.
+* [Static SymCrypt integration (PoC)](symcrypt-poc.md) - Crypto provider selection, the native bridge ABI, firmware callbacks, and verification limits.
 * [Azure WaitForRequest Error and ReportStatus Map](azure-waitforrequest-errors.md) - Azure IGVM vmcall-raw/SPDM request failures, logging coverage, and host-visible status codes.
 * [Security Bypasses](security-bypasses.md) - Which verification checks are bypassed under dev/test build features, and why.
 * [Boot Measurements](boot-measurements.md) - How MRTD/RTMR0-3 are populated, including the SAN-independent RTMR1 signer anchor, complete canonical RTMR2 policyData, and separate unmeasured TCB mappings.
