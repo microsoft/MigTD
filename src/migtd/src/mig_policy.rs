@@ -185,7 +185,7 @@ mod v2 {
     ) -> Result<LocalTcbEvidence, PolicyError> {
         let policy = get_verified_policy().ok_or(PolicyError::InvalidParameter)?;
         let (fmspc, supplemental_data) = verify_quote(quote, policy.get_collaterals())?;
-        crate::quote::verify_local_report(&supplemental_data, report)
+        crate::quote::verify_local_report_binding(&supplemental_data, report)
             .map_err(|_| PolicyError::QuoteVerification)?;
         Ok(LocalTcbEvidence {
             fmspc,
@@ -212,7 +212,7 @@ mod v2 {
                 _ => PolicyError::QuoteGeneration,
             })?;
         let (fmspc, suppl_data) = verify_quote(&quote, policy.get_collaterals())?;
-        crate::quote::verify_local_report(&suppl_data, &report)
+        crate::quote::verify_local_report_binding(&suppl_data, &report)
             .map_err(|_| PolicyError::QuoteVerification)?;
         setup_evaluation_data(
             fmspc,
