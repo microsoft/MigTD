@@ -30,9 +30,11 @@ trap cleanup EXIT
 create_fixture() {
     local fixture="$1"
     rm -rf -- "$fixture"
-    mkdir -p "$fixture/external/dcap_source/QuoteGeneration/quote_wrapper/servtd_attest/linux"
+    mkdir -p "$fixture/external/dcap_source/QuoteVerification/servtd/lib/linux"
+    mkdir -p "$fixture/external/dcap_source/QuoteVerification/verification/QVL"
     : > "$fixture/Makefile"
-    : > "$fixture/external/dcap_source/QuoteGeneration/quote_wrapper/servtd_attest/linux/Makefile"
+    : > "$fixture/external/dcap_source/QuoteVerification/servtd/lib/linux/Makefile"
+    : > "$fixture/external/dcap_source/QuoteVerification/verification/QVL/input.cpp"
     for relative_path in "${unused_paths[@]}"; do
         mkdir -p "$fixture/$relative_path"
         echo tracked > "$fixture/$relative_path/input.txt"
@@ -61,6 +63,8 @@ assert_targets_removed() {
     for relative_path in "${unused_paths[@]}"; do
         [[ ! -e "$fixture/$relative_path" && ! -L "$fixture/$relative_path" ]]
     done
+    [[ -f "$fixture/external/dcap_source/QuoteVerification/servtd/lib/linux/Makefile" ]]
+    [[ -f "$fixture/external/dcap_source/QuoteVerification/verification/QVL/input.cpp" ]]
 }
 
 run_prune() {
@@ -68,6 +72,16 @@ run_prune() {
 }
 
 mkdir -p "$test_root"
+
+unexpected_fixture="$test_root/unexpected-layout"
+create_fixture "$unexpected_fixture"
+rm "$unexpected_fixture/external/dcap_source/QuoteVerification/servtd/lib/linux/Makefile"
+if run_prune --source-export "$unexpected_fixture" >"$test_root/unexpected.log" 2>&1; then
+    echo "error: pruning accepted a tree without the ServTD build entry point" >&2
+    exit 1
+fi
+assert_targets_present "$unexpected_fixture"
+grep -q "refusing to prune unexpected directory" "$test_root/unexpected.log"
 
 dirty_fixture="$test_root/dirty-checkout"
 create_git_fixture "$dirty_fixture"
