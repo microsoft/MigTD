@@ -441,12 +441,21 @@ pub(super) mod test {
             crate::v2::compute_signer_anchor_from_chain_pem(chain).unwrap(),
             *EMULATION_ANCHOR
         );
-        let corim = ServtdCorim::decode_signed(EMULATION_COSE, 0, EMULATION_ANCHOR).unwrap();
-        corim
-            .verify_signer_chain_not_revoked(EMULATION_CRL)
-            .unwrap();
         let hash = crate::v2::hex_string_to_bytes(EMULATION_HASH).unwrap();
-        assert_eq!(corim.lookup_by_tdinfo_hash(&hash).unwrap().isvsvn, 1);
+        for (cose, count) in [
+            (EMULATION_COSE, 1),
+            (
+                include_bytes!("../../test/policy_v2/corim/tcb_mapping_shared.corim").as_slice(),
+                2,
+            ),
+        ] {
+            let corim = ServtdCorim::decode_signed(cose, 0, EMULATION_ANCHOR).unwrap();
+            corim
+                .verify_signer_chain_not_revoked(EMULATION_CRL)
+                .unwrap();
+            assert_eq!(corim.comid_count(), count);
+            assert_eq!(corim.lookup_by_tdinfo_hash(&hash).unwrap().isvsvn, 1);
+        }
     }
 
     fn verify_fixture_signature(cose: &[u8]) -> crypto::VerifiedCoseSigner {
