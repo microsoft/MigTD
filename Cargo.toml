@@ -47,6 +47,8 @@ strip = true
 panic = "abort" # disable stack unwinding on panic
 opt-level = "z"
 lto = true
+codegen-units = 1
+strip = true
 
 [patch.crates-io]
 ring = { path = "deps/td-shim/library/ring" }
