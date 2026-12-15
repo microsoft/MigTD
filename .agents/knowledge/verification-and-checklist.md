@@ -46,6 +46,13 @@ SPDM_CONFIG="$PWD/config/spdm_config.json" cargo check -p spdmlib --features chu
 The repository's SPDM configuration requires `chunk-cap`; without it,
 `spdmlib/build.rs` rejects the configured transport buffer sizes.
 
+SGX 2.31/DCAP 1.28 builds `libservtd_attest.a` under
+`QuoteVerification/servtd/lib/linux`, not the legacy QuoteGeneration path.
+Keep the pruning guard, Rust link search and EMU archive fixup on that path.
+Git-free exports use the SDK's `servtd_attest_preparation OFFLINE_BUILD=1`;
+the SDK no longer has `external/sgx-emm/create_symlink.sh`.
+Run `bash src/attestation/test-prune-unused-linux-sgx.sh` for pruning changes.
+
 ## Verification — all five CI workflows MUST pass, no exceptions
 
 The project standard is that **every test in every workflow passes** before a

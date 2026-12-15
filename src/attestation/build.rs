@@ -19,27 +19,6 @@ fn run_preparation_script(lib_path: &Path, script: &str, args: &[&str]) {
     assert!(status.success(), "{script} failed: {status}");
 }
 
-fn apply_source_export_patch(lib_path: &Path, source_dir: &str, patch: &str) {
-    let source_dir = lib_path.join(source_dir);
-    let status = Command::new("git")
-        .args(["apply", "--no-index"])
-        .arg(patch)
-        .current_dir(&source_dir)
-        .status()
-        .unwrap_or_else(|error| panic!("failed to apply {patch}: {error}"));
-    if status.success() {
-        return;
-    }
-
-    let status = Command::new("git")
-        .args(["apply", "--no-index", "--reverse", "--check"])
-        .arg(patch)
-        .current_dir(&source_dir)
-        .status()
-        .unwrap_or_else(|error| panic!("failed to check {patch}: {error}"));
-    assert!(status.success(), "{patch} failed: {status}");
-}
-
 fn prepare_attestation_sources(lib_path: &Path) {
     if lib_path.join(".git").exists() {
         let status = Command::new("make")
@@ -55,17 +34,17 @@ fn prepare_attestation_sources(lib_path: &Path) {
         return;
     }
 
-    // Source archives and docker-copied trees have populated submodules but no
-    // Git metadata. Mirror linux-sgx's sgx_2.30 preparation targets directly.
-    run_preparation_script(
-        &lib_path.join("sdk"),
-        "external/sgx-emm/create_symlink.sh",
-        &[],
-    );
-    apply_source_export_patch(
-        lib_path,
-        "sdk/external/libcxxrt/libcxxrt_code",
-        "../sgx_libcxxrt.patch",
+    // Source exports already contain the pinned SDK dependencies. Its offline
+    // target applies the same preparation without fetching Git submodules.
+    let status = Command::new("make")
+        .arg("-C")
+        .arg(lib_path.join("sdk"))
+        .args(["servtd_attest_preparation", "OFFLINE_BUILD=1"])
+        .status()
+        .expect("failed to prepare attestation SDK source export");
+    assert!(
+        status.success(),
+        "failed to prepare attestation SDK: {status}"
     );
     run_preparation_script(
         lib_path,
@@ -161,7 +140,7 @@ fn main() {
     assert!(status.success(), "failed to build servtd_attest: {status}");
 
     let search_dir = format!(
-        "{}/external/dcap_source/QuoteGeneration/quote_wrapper/servtd_attest/linux",
+        "{}/external/dcap_source/QuoteVerification/servtd/lib/linux",
         lib_path.display()
     );
 

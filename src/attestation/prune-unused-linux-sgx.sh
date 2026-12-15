@@ -8,7 +8,7 @@ fi
 
 mode="$1"
 linux_sgx_root="$(cd "$2" && pwd -P)"
-servtd_makefile="$linux_sgx_root/external/dcap_source/QuoteGeneration/quote_wrapper/servtd_attest/linux/Makefile"
+servtd_makefile="$linux_sgx_root/external/dcap_source/QuoteVerification/servtd/lib/linux/Makefile"
 
 if [[ ! -f "$linux_sgx_root/Makefile" || ! -f "$servtd_makefile" ]]; then
     echo "error: refusing to prune unexpected directory: $linux_sgx_root" >&2
@@ -48,19 +48,20 @@ esac
 # them before compilation turns every build into a regression test for that
 # dependency boundary.
 #
-# Paths follow the sgx_2.30 layout, which moved the SDK and its external trees
-# into the nested sdk submodule. A path that stops matching the tree makes the
-# entry a silent no-op here, so the parent repository's verify-cgmanifest.sh
+# Paths follow the sgx_2.31/DCAP_1.28 layout, with SDK externals in the sdk
+# submodule and appraisal dependencies in QAL. A path that stops matching the
+# tree makes the entry a silent no-op, so the parent's verify-cgmanifest.sh
 # derives its exclusions from this list and reports anything that is neither
 # pruned nor registered.
 unused_paths=(
     "external/dcap_source/QuoteGeneration/pccs"
+    "external/dcap_source/QuoteVerification/appraisal/QAL"
     "external/dcap_source/external/gtest"
     "external/dcap_source/external/jwt-cpp"
-    "external/dcap_source/external/wasm-micro-runtime"
     "external/dcap_source/tools/PoeTools"
     "sdk/SampleCode/SampleAttestedTLS"
     "sdk/external/cbor"
+    "sdk/external/gtest"
     "sdk/external/ippcp_internal"
     "sdk/external/openmp"
     "sdk/external/protobuf"
