@@ -3,7 +3,73 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 
 use std::env;
+use std::path::Path;
 use std::process::Command;
+
+fn run_preparation_script(lib_path: &Path, script: &str, args: &[&str]) {
+    let status = Command::new("bash")
+        .arg(script)
+        .args(args)
+        .current_dir(lib_path)
+        .status()
+        .unwrap_or_else(|error| panic!("failed to run {script}: {error}"));
+    assert!(status.success(), "{script} failed: {status}");
+}
+
+fn apply_source_export_patch(lib_path: &Path, source_dir: &str, patch: &str) {
+    let source_dir = lib_path.join(source_dir);
+    let status = Command::new("git")
+        .args(["apply", "--no-index"])
+        .arg(patch)
+        .current_dir(&source_dir)
+        .status()
+        .unwrap_or_else(|error| panic!("failed to apply {patch}: {error}"));
+    if status.success() {
+        return;
+    }
+
+    let status = Command::new("git")
+        .args(["apply", "--no-index", "--reverse", "--check"])
+        .arg(patch)
+        .current_dir(&source_dir)
+        .status()
+        .unwrap_or_else(|error| panic!("failed to check {patch}: {error}"));
+    assert!(status.success(), "{patch} failed: {status}");
+}
+
+fn prepare_attestation_sources(lib_path: &Path) {
+    if lib_path.join(".git").exists() {
+        let status = Command::new("make")
+            .arg("-C")
+            .arg(lib_path)
+            .arg("servtd_attest_preparation")
+            .status()
+            .expect("failed to run make servtd_attest_preparation for attestation library!");
+        assert!(
+            status.success(),
+            "failed to build servtd_attest_preparation: {status}"
+        );
+        return;
+    }
+
+    // Source archives and docker-copied trees have populated submodules but no
+    // Git metadata. Mirror linux-sgx's sgx_2.30 preparation targets directly.
+    run_preparation_script(
+        &lib_path.join("sdk"),
+        "external/sgx-emm/create_symlink.sh",
+        &[],
+    );
+    apply_source_export_patch(
+        lib_path,
+        "sdk/external/libcxxrt/libcxxrt_code",
+        "../sgx_libcxxrt.patch",
+    );
+    run_preparation_script(
+        lib_path,
+        "external/dcap_source/QuoteVerification/prepare_sgxssl.sh",
+        &["nobuild"],
+    );
+}
 
 fn main() {
     // Skip the compilation of attestation library when the remote attestation is not enabled or
@@ -23,31 +89,22 @@ fn main() {
     let _ = env::var("AR").ok().map(|_| env::remove_var("AR"));
 
     let crate_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let lib_path = crate_path
-        .join("../../deps/linux-sgx")
-        .display()
-        .to_string();
+    let lib_path = crate_path.join("../../deps/linux-sgx");
 
-    // make servtd_attest_preparation
-    let status = Command::new("make")
-        .args(["-C", &lib_path, "servtd_attest_preparation"])
-        .status()
-        .expect("failed to run make servtd_attest_preparation for attestation library!");
-    assert!(
-        status.success(),
-        "failed to build servtd_attest_preparation: {status}"
-    );
+    prepare_attestation_sources(&lib_path);
 
     // make servtd_attest
     let status = Command::new("make")
-        .args(["-C", &lib_path, "servtd_attest"])
+        .arg("-C")
+        .arg(&lib_path)
+        .arg("servtd_attest")
         .status()
         .expect("failed to run make servtd_attest for attestation library!");
     assert!(status.success(), "failed to build servtd_attest: {status}");
 
     let search_dir = format!(
         "{}/external/dcap_source/QuoteGeneration/quote_wrapper/servtd_attest/linux",
-        &lib_path
+        lib_path.display()
     );
 
     println!("cargo:rustc-link-search=native={search_dir}");
