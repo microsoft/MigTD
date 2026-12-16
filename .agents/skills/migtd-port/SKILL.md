@@ -24,9 +24,10 @@ Read that skill's §1 before reasoning about any behavioural conflict you resolv
 - `git cherry` (patch-id) **under-detects** duplicates: upstreaming refines the patch,
   so the patch-id differs even though the change is present. `git cherry` only catches
   byte-identical cherry-picks (`-`).
-- **Commit-message similarity is the reliable "already there" signal.** Subjects survive
-  upstreaming mostly intact (often just gaining a `type(scope):` prefix). Matching each
-  `integration` subject against the target branch's subjects finds the reworded dupes.
+- **Commit-message similarity is a detection hint, not proof.** Subjects often survive
+  upstreaming (often just gaining a `type(scope):` prefix), so matching subjects finds
+  likely reworded dupes. Decide "already there" only after comparing the actual code
+  on the target; matched commits can be partial, and unmatched ones can be present.
 - Therefore: **detect → human-review → pick only the residue → verify each pick.**
   Never blind-pick. The end state must converge toward the `integration` *tip behaviour*,
   but must **keep** the target branch's CI/dependency improvements and any fix the target
@@ -59,7 +60,7 @@ without per-commit debate:
 | **Dependency *downgrades*** | Never move a dep backwards. If `integration` pins an older version than the target, keep the target's newer pin. |
 | **`sh_script/fuzzing.sh`** | Skip — target keeps its own. |
 | **Anything the target lacks a commit for** | If `integration` has no commit introducing a change (it's just an older state), that's not a change to port — keep the target's version. |
-| **Commits with a high subject-similarity match on target** | Already upstreamed. Verify the diff is equivalent, then skip. |
+| **Commits with a high subject-similarity match on target** | Likely upstreamed. Compare the actual diff with the target; skip only when equivalent, otherwise carry the missing hunks. |
 
 Everything else is a **CANDIDATE** → review its actual diff → keep or skip with a reason.
 
@@ -193,7 +194,9 @@ This survives context summarisation and lets you resume mid-port.
 
 - Brief, precise, conventional-commit style subject (`type(scope): summary`).
 - Add a **`Signed-off-by:`** trailer (DCO — upstream PRs require it). `git commit -s`.
-- For AI-assisted work, add **`Co-developed-by:`** for the AI contribution (user preference).
+- For AI-assisted work, add `Assisted-by: AGENT_NAME:MODEL_VERSION` per
+  [`AGENTS.md`](../../../AGENTS.md). Never name an AI in `Co-developed-by:`,
+  `Co-authored-by:`, or `Signed-off-by:`.
 - Cherry-picks: keep `git cherry-pick -x` (adds `(cherry picked from commit …)`) when the
   provenance is useful for an upstream PR; drop it when squashing/reworking.
 - Keep PR branches single-purpose (one logical change per upstream PR), e.g. `hash_fix`,
@@ -206,7 +209,8 @@ This survives context summarisation and lets you resume mid-port.
 
 - `references/port-playbook.md` — durable heuristics + the worked integration→integration2
   example (categories, counts, the specific keep/skip decisions and why).
-- `scripts/find-port-candidates.sh` — keep/skip detection (patch-id + subject similarity).
+- `scripts/find-port-candidates.sh` — keep/skip suggestions (patch-id + subject similarity);
+  confirm each by code comparison.
 - `scripts/port-verify.sh` — the after-every-pick gate (fmt + lib-test + fast emu).
 - `scripts/fast-emu-check.sh` — 2-scenario emu smoke.
 - `scripts/emu-milestone.sh` — 8-scenario emu checkpoint.

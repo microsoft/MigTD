@@ -3,7 +3,7 @@ type: Playbook
 title: Commit Hygiene, Remotes & Workflow Patterns
 description: DCO sign-off rules, commit/force-push discipline, remote layout, common rebase/cherry-pick workflow patterns, and issue/PR filing conventions.
 tags: [git, commit-hygiene, remotes, workflow, issues]
-timestamp: 2026-07-10T19:26:55+00:00
+timestamp: 2026-12-16T23:30:00+00:00
 ---
 
 # Commit Hygiene, Remotes & Workflow Patterns
@@ -16,10 +16,11 @@ timestamp: 2026-07-10T19:26:55+00:00
   `Signed-off-by:` trailer using the current `git config user.name` and
   `user.email`). The project requires DCO sign-off on every committable
   change **except** debug-only or `REVERTME` test commits.
-- Use the existing repo identity — do not invent a different author. If the
-  Copilot `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`
-  trailer is appropriate for your environment, include it **in addition to**
-  the human Signed-off-by, not instead of it.
+- Use the existing repo identity — do not invent a different author.
+- Declare AI help only with `Assisted-by:` (see [`AGENTS.md`](../../AGENTS.md)).
+  Never name an AI in `Co-authored-by:`, `Co-developed-by:`, or
+  `Signed-off-by:`, even when tooling suggests a default trailer. Keep one
+  sign-off per commit; check for duplicates after squashing.
 - **Commit message style: brief.** One short subject line stating the
   problem, then a short body describing the high-level solution. Skip filler
   like "no behavioural changes" boilerplate unless it materially helps a
@@ -37,7 +38,9 @@ timestamp: 2026-07-10T19:26:55+00:00
 
 ## Remotes & branches
 
-Typical remote layout in active checkouts:
+Remote names differ between checkouts (`origin` may be the personal fork
+or `microsoft/MigTD`). Resolve remotes by URL with `git remote -v` before
+fetching, comparing, or pushing. One common layout:
 
 ```
 intel    https://github.com/intel/MigTD.git        # Intel upstream

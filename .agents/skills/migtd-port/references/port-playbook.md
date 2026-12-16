@@ -36,7 +36,8 @@ For each commit the detector tags `CANDIDATE` (no strong subject match on target
 ### Detection method ranking (most → least reliable here)
 
 1. **Subject similarity** vs the target's post-base subjects (`find-port-candidates.sh`). Best
-   single signal because subjects survive upstreaming.
+   first-pass filter because subjects survive upstreaming. Confirm every match by comparing
+   the code on the target.
 2. **`git cherry` patch-id** (`-`). Only catches byte-identical picks, but those are *certain*.
 3. **Per-commit 3-way / `git merge-tree`** — unreliable when the branches diverged
    structurally (lots of false "conflicts"). Use only to sanity-check a specific pick.
