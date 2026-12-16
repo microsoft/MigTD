@@ -93,3 +93,8 @@ timestamp: 2026-12-16T23:30:00+00:00
   resolution and history verification, not the selective port's per-pick CI.
   The [candidate report](../skills/migtd-port/scripts/find-port-candidates.sh)
   starts every patch in review; a later revert can invalidate a patch-ID hit.
+
+- **Compare EMU cases by command, not count.** The extra local CoRIM rebind
+  masked a missing `policy-v2-self` case when both lists had the same length.
+  Keep the [workflow matrix](../../.github/workflows/integration-emu.yml)
+  separate from local regressions and supporting checks.

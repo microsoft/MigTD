@@ -7,6 +7,11 @@ description: Security and correctness review of the Intel MigTD codebase (TDX mi
 
 Domain-specific guidance for reviewing the Intel MigTD codebase. Codifies the trust model, build-feature scope, common false-positive patterns, lessons learned from previous reviews, and the verification workflow.
 
+For a review or assessment, report findings without editing, filing issues
+or publishing. Apply fixes only when requested. A plain rebase is not a
+fix cycle. Follow [AGENTS.md](../../../AGENTS.md) for documentation-only
+changes and required gates before pushing code.
+
 ---
 
 ## 1. High-Level View (read this FIRST)
@@ -140,9 +145,11 @@ Fixes already merged that double as templates for what *real* bugs look like:
 
 ---
 
-## 5. The verification cycle (DO THIS AFTER EVERY FIX)
+## 5. Verification for code changes
 
-A fix is not done until **all of these pass — every test in every CI workflow, no exceptions**. The user explicitly requires this. The order matters — fastest feedback first.
+Start with the smallest relevant checks. Run the full gate before pushing
+code. If local CI is excluded or a required check is blocked, keep the
+change local and state what is outstanding.
 
 ### Local quick gate (must all be green before pushing)
 
@@ -170,20 +177,22 @@ cargo test -p migtd --lib <module_you_touched>
 #    - SPDM transport
 #    - crypto / cert / PEM parsing
 #    - any vmcall transport
-./sh_script/build_AzCVMEmu_policy_and_test.sh --skip-test  # build first
-./sh_script/build_AzCVMEmu_policy_and_test.sh              # then full test run
-# OR run individual scenarios via ./migtdemu.sh (see §6).
+./sh_script/build_AzCVMEmu_policy_and_test.sh --mock-report --skip-test  # generate fixtures
+# Run relevant scenarios via ./migtdemu.sh (see §6).
 ```
 
-### Full CI parity (all five workflows MUST pass — no exceptions)
+### Full local pre-push gate
 
-The user has stated **every test in every workflow must pass**. The reusable gauntlet script automates this — use it as the standard pre-push verification:
+Run from the MigTD checkout:
 
 ```bash
 .agents/skills/migtd-review/scripts/run-ci-gauntlet.sh
 ```
 
-It runs the five CI workflows in the order `prep → format → deny → library → main → emu` and **stops at the first failure** with the failing command, the path of the captured log, and a resume hint (`--from <stage>`). Logs land under `target/ci-gauntlet/`. Total wall-clock is ~30 min cold, much less on warm caches.
+The local stages run in order `prep → format → deny → library → main → emu`.
+The first mandatory failure reports the command, captured log under
+`target/ci-gauntlet/` and a resume hint. Do not report one stage as the
+full gauntlet or a local pass as a successful GitHub Actions run.
 
 ```bash
 .agents/skills/migtd-review/scripts/run-ci-gauntlet.sh --list           # list stages
@@ -201,7 +210,7 @@ What each stage covers (the commands the script runs are the source of truth):
 | `.github/workflows/deny.yml` | `deny` | `cargo deny check advisories`, `cargo deny check sources` (continue-on-error), `cargo deny check bans` |
 | `.github/workflows/library.yml` | `library` | `cargo xtask lib-build`, `cargo xtask lib-test` |
 | `.github/workflows/main.yml` | `main` | 32 `cargo image` builds = 4 devices × 2 policy_versions × 2 protocols × 2 build_types |
-| `.github/workflows/integration-emu.yml` | `emu` | Artifact/verifier and CoRIM policy-contract checks plus all 18 workflow scenarios and an additional CoRIM rebind regression (19 total), including asymmetric lookup and fail-closed signer revocation |
+| `.github/workflows/integration-emu.yml` | `emu` | Workflow matrix including `policy-v2-self`, plus local `corim-rebind`. Count TLS evidence, quote reuse, artifact/verifier and CoRIM contract checks separately; see the [verification checklist](../../knowledge/verification-and-checklist.md). |
 
 **Note**: the format.yml clippy step uses a *different* feature set than the in-scope set above (`stack-guard,virtio-vsock,virtio-serial,vmcall-interrupt`). Both must compile cleanly; the former is what runs in CI and gates merges.
 
@@ -227,7 +236,7 @@ Working tests on Ubuntu 24.04 (skip-RA paths):
 
 ```bash
 ./migtdemu.sh --skip-ra --debug --both --no-sudo --log-level info
-./migtdemu.sh --operation rebind \
+./migtdemu.sh --operation rebind --policy-v2 \
     --policy-file ./config/AzCVMEmu/policy_v2_signed.json \
     --policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain.pem \
     --servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed.json \
@@ -259,7 +268,7 @@ Single-instance scenarios (no `--mock-report` or `--policy-v2`):
 ./migtdemu.sh --features spdm_attestation --skip-ra --debug --both --no-sudo
 ```
 
-`policy_v2` + mock-report scenarios (require the tracked policy files):
+`policy_v2` + mock-report scenarios (generate the signed fixtures first):
 
 ```bash
 ./migtdemu.sh --policy-v2 --policy-file ./config/AzCVMEmu/policy_v2_signed.json \
@@ -268,7 +277,10 @@ Single-instance scenarios (no `--mock-report` or `--policy-v2`):
     --mock-report --both --no-sudo
 ```
 
-Rebind scenarios use `--operation rebind`. SPDM scenarios add `--features spdm_attestation`. Key-rotation scenarios additionally pass `--policy-file`/`--policy-issuer-chain-file` pointing at the rotated artifacts (e.g., `policy_v2_signed_a.json`).
+Rebind scenarios use `--operation rebind`; add `--policy-v2` for v2 only.
+SPDM scenarios add `--features spdm_attestation`. For rotation use separate
+`--src-*` and `--dst-*` policy, issuer-chain and TCB-mapping files as in
+`integration-emu.yml`.
 
 ### No safe parallelism for `migtdemu.sh`
 
@@ -350,7 +362,7 @@ Some bugs surface in MigTD but live in submodules (`deps/td-shim`, `deps/spdm-rs
 ## 11. Things to avoid
 
 - **Don't fix unrelated pre-existing issues** uncovered during review unless they are *directly coupled* to the change. If a pre-existing fmt/style issue blocks `cargo fmt --check` for your commit, fix it as a **separate** standalone commit with a clear "pre-existing; not caused by this series" note in the body — do not bundle it into a behavioural commit.
-- **Don't churn formatting/lint across the codebase**. `cargo fmt` only touches files you've already modified; do not run it repo-wide.
+- **Don't churn formatting/lint across the codebase**. `cargo fmt` can rewrite unrelated files. Check first and format only touched files.
 - **Don't narrate revision history in code comments.** Review comments in touched code for "used to", "switched from", superseded implementations, and when code changed. Remove that narration and stale claims; document only current behavior, invariants, and necessary rationale. Keep change history in Git. Preserve documentation of currently supported formats, and explanations and issue references for required workarounds.
 - **Don't add `.clawpatch/` or `.copilot-review-issues/` to source control** — they are gitignored.
 - **Don't "fix" code that looks redundant without proving it is redundant.** See §1's discussion of `event_log::get_event_log()`. The standard test is: revert your fix, run the EMU integration tests; if they break, the code was load-bearing.

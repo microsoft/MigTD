@@ -117,7 +117,7 @@ Rules for every AI-assisted change.
   ```
 
 - Require every stage to pass.
-- Stages: `prep`, `format`, `deny`, `main`, `emu`.
+- Stages: `prep`, `format`, `deny`, `library`, `main`, `emu`.
 - Stop on failure.
 - Fix the root cause.
 - Resume from the failed stage.
