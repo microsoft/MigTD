@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 #
 # emu-milestone.sh — a curated 8-scenario AzCVMEmu checkpoint. Broader than
-# fast-emu-check.sh (which runs 2), cheaper than the full 19-scenario gauntlet
-# emu stage. Run this at logical milestones (e.g. after a batch of picks, or
-# after dropping/squashing a commit) before the final full-matrix run.
+# fast-emu-check.sh (which runs 2), cheaper than the full gauntlet emu stage.
+# Use after a batch of code picks. Generate the signed and rotation fixtures
+# first: ./sh_script/build_AzCVMEmu_policy_and_test.sh --mock-report --skip-test
 #
 # Covers: skip-ra, policy-v2 (mock), policy-v2 + igvm, rebind (mock), and the
 # SPDM variants + a key-rotation scenario — the cross-section that has
 # historically caught regressions in this port work.
 #
-# For CI coverage (18 workflow scenarios + a CoRIM rebind + 32 `cargo image` builds +
-# format + deny) use the migtd-review gauntlet:
+# For the full pre-push gate, run the migtd-review gauntlet without flags.
+# To isolate one stage:
 #   .agents/skills/migtd-review/scripts/run-ci-gauntlet.sh --only emu
 #   .agents/skills/migtd-review/scripts/run-ci-gauntlet.sh --only main
 #

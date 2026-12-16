@@ -16,31 +16,31 @@ a concrete reference for the kinds of decisions that recur.
 
 ## Part A — durable heuristics
 
-### Deciding keep vs skip for a CANDIDATE
+### Deciding what to carry
 
-For each commit the detector tags `CANDIDATE` (no strong subject match on target), read the
-**actual diff** and ask, in order:
+For every row from `find-port-candidates.sh`, including patch-ID and subject
+matches, read the **actual diff** and ask, in order:
 
-1. **Is the change already present in different form?** `git show <sha>` then grep the target
-   tree for the introduced symbol/string. Subjects diverge more than code — the detector can
-   miss a dupe whose subject was heavily reworded. If present and equivalent → skip-similar.
-2. **Is it an always-skip category?** (CI bump, dep downgrade, `fuzzing.sh`, target-only file.) → skip.
-3. **Does it depend on a commit you're skipping?** If so it's `skip-coupled` unless you also
-   port the dependency. Re-express on the target's structure if the keeper part is wanted.
-4. **Was it reverted later on `integration`?** Check `git log --oneline <sha>..integration --
-   <files>` for a revert/supersede. If the net effect at `integration` tip is gone → skip.
-   (Watch for `REVERT_ME:`-tagged temporary commits still live at the tip — keep only the
-   surviving parts.)
-5. **Otherwise → keep.** Cherry-pick, resolve onto the target's structure, verify.
+1. **Does the source still need this behavior?** Inspect `git show <sha>` and
+   `git log -p <sha>..<source> -- <paths>` for superseding fixes or reverts.
+   Identify the requested behavior at the source tip, not a transient state.
+2. **Is that behavior present at the target tip?** Trace the relevant code,
+   tests, feature flags and subsequent edits, including any target-side
+   reverts. Record the evidence. Skip only the equivalent part.
+3. **What belongs to the target?** Preserve its CI, newer dependency pins,
+   fuzz script and improvements. Resolve dependencies before picking. For
+   mixed commits, identify the missing hunks and adapt them to the target.
+4. **Is this a port or an assessment?** Report the dispositions in either
+   case. Apply and verify changes only for a requested port.
 
-### Detection method ranking (most → least reliable here)
+### How to interpret the hints
 
-1. **Subject similarity** vs the target's post-base subjects (`find-port-candidates.sh`). Best
-   first-pass filter because subjects survive upstreaming. Confirm every match by comparing
-   the code on the target.
-2. **`git cherry` patch-id** (`-`). Only catches byte-identical picks, but those are *certain*.
-3. **Per-commit 3-way / `git merge-tree`** — unreliable when the branches diverged
-   structurally (lots of false "conflicts"). Use only to sanity-check a specific pick.
+- Similar subjects can name different changes. The SHA on the subject line
+  is a place to start reading, not a disposition.
+- `git cherry` compares normalized patches. A `-` does not exclude a later
+  revert. A `+` does not exclude a squash or a different implementation.
+  Review merges and the final tree separately.
+- A clean three-way application proves neither necessity nor correctness.
 
 ### Convergence invariant
 
@@ -53,14 +53,10 @@ deliberately — do not assume "more commits = closer".
 
 ## Part B — worked example: integration → integration2 (June 2026)
 
-- **Topology:** merge-base `7829a8f9`. `integration2` = base + 86 (intel/main upstreamed work
-  + CI/dep bumps). `integration` = base + 148. Baseline for the scan: `88f4ae7e`.
-- **Candidate scan** (`88f4ae7e..integration`, 93 rows): triaged to
-  **28 picked · 26 skip-similar · 9 skip-user · 1 skip-coupled** (the historical 64-row count
-  was a tighter base window; the 93-row scan from `88f4ae7e` is what the current script prints).
-- The tree was later **rebased/squashed** by the user, so the final commit count on
-  `integration2` differs from "28 picks". Treat the numbers as illustrative of the *triage*,
-  not the final history.
+The examples below describe that port only. The scan starting at `88f4ae7e`
+covered 93 rows; a narrower 64-row window had 28 picks and 36 skips. Neither
+the counts, historical status labels nor user-specific exclusions are rules
+for a new port. Recompute the range and compare current tips.
 
 ### Notable keep decisions
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# port-verify.sh — the "after every pick" gate the porting workflow requires.
+# port-verify.sh — the per-code-pick gate for selective ports, not plain rebases.
 # Runs, in fastest-feedback-first order, stopping at the first failure:
 #   1. cargo fmt            (apply — picks frequently need reformatting)
 #   2. cargo fmt --check    (confirm clean)
@@ -13,8 +13,8 @@
 #
 # Usage:
 #   ./port-verify.sh              # full gate
-#   ./port-verify.sh --no-emu     # skip step 4 (use for doc-only / non-boundary picks)
-#   ./port-verify.sh --no-fmt-apply  # only check fmt, do not auto-apply
+#   ./port-verify.sh --no-emu     # skip step 4 for non-boundary picks
+#   ./port-verify.sh --no-fmt-apply  # check fmt without rewriting unrelated files
 set -u
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"

@@ -88,3 +88,8 @@ timestamp: 2026-12-16T23:30:00+00:00
   `Co-developed-by:` and `Co-authored-by:` trailers, which contradicted
   [`AGENTS.md`](../../AGENTS.md). Removed in favor of the single
   `Assisted-by:` trailer next to the human DCO sign-off.
+
+- **Separate assessment, rebase and port.** A plain rebase requires conflict
+  resolution and history verification, not the selective port's per-pick CI.
+  The [candidate report](../skills/migtd-port/scripts/find-port-candidates.sh)
+  starts every patch in review; a later revert can invalidate a patch-ID hit.

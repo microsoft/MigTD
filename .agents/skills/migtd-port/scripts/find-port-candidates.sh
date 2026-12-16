@@ -1,19 +1,8 @@
 #!/usr/bin/env bash
 #
-# find-port-candidates.sh — list commits that live on the Microsoft `integration`
-# branch but are NOT yet on an intel/main-based target branch, and flag the ones
-# that look already-upstreamed so you can skip them.
-#
-# Why this exists: the majority of `integration` work has already been upstreamed
-# to intel/main (in reworded / squashed form), so a naive `git cherry-pick
-# base..integration` re-applies dozens of commits that are already present. Patch-id
-# (`git cherry`) under-detects because upstreaming refines the patch; commit-message
-# similarity is the reliable "already there" signal. This script combines both:
-#   - git cherry patch-id membership  (- = identical patch already on target)
-#   - subject-similarity vs every target subject (high % = reworded duplicate)
-#
-# Output is a human-reviewable table. YOU still decide keep/skip per row — treat
-# CANDIDATE as "look closer", not "blindly pick".
+# find-port-candidates.sh — list source-only non-merge commits for review.
+# Patch IDs and similar subjects point to history, not the current target code.
+# Compare each patch with both tips before deciding to pick, adapt or skip it.
 #
 # Usage:
 #   ./find-port-candidates.sh [--source REF] [--target REF] [--base REF]
@@ -22,17 +11,14 @@
 #   --source REF     branch carrying the changes      (default: origin/integration)
 #   --target REF     intel/main-based branch to port onto (default: current branch)
 #   --base REF       only consider commits after this  (default: merge-base src/tgt)
-#   --threshold N    similarity %% at/above which a row is tagged LIKELY-UPSTREAMED
-#                    (default: 55)
+#   --threshold N    minimum subject similarity percentage to show (default: 55)
 #   --full           do not truncate subjects
-#   --sql            also emit `INSERT INTO picks ...` lines for the session DB
+#   --sql            emit only INSERTs for the session DB; all rows need review
 #
-# Exit: 0 always (this is a reporting tool).
-set -u
-set -o pipefail
+set -euo pipefail
 
 SOURCE="origin/integration"
-TARGET="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
+TARGET=HEAD
 BASE=""
 THRESHOLD=55
 FULL=0
@@ -46,33 +32,40 @@ while [ $# -gt 0 ]; do
         --threshold) THRESHOLD="$2"; shift 2 ;;
         --full)   FULL=1; shift ;;
         --sql)    EMIT_SQL=1; shift ;;
-        -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,/^set -/ { /^#/p; }' "$0"; exit 0 ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
 
-git rev-parse --verify "$SOURCE^{commit}" >/dev/null 2>&1 || { echo "bad --source: $SOURCE" >&2; exit 2; }
-git rev-parse --verify "$TARGET^{commit}" >/dev/null 2>&1 || { echo "bad --target: $TARGET" >&2; exit 2; }
-[ -z "$BASE" ] && BASE="$(git merge-base "$SOURCE" "$TARGET")"
-git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1 || { echo "bad --base: $BASE" >&2; exit 2; }
+if [[ ! $THRESHOLD =~ ^([0-9]{1,2}|100)$ ]]; then
+    echo "bad --threshold: expected 0-100" >&2
+    exit 2
+fi
+SOURCE=$(git rev-parse --verify --end-of-options "$SOURCE^{commit}")
+TARGET=$(git rev-parse --verify --end-of-options "$TARGET^{commit}")
+if [[ -z $BASE ]]; then
+    BASE=$(git merge-base "$SOURCE" "$TARGET")
+else
+    BASE=$(git rev-parse --verify --end-of-options "$BASE^{commit}")
+    git merge-base --is-ancestor "$BASE" "$SOURCE" || { echo "base is not on source" >&2; exit 2; }
+fi
 
-echo "source : $SOURCE ($(git rev-parse --short "$SOURCE"))"
-echo "target : $TARGET ($(git rev-parse --short "$TARGET"))"
-echo "base   : $BASE ($(git rev-parse --short "$BASE"))"
-echo "thresh : ${THRESHOLD}% subject similarity"
-echo
+if [[ $EMIT_SQL == 0 ]]; then
+    echo "source : $SOURCE"
+    echo "target : $TARGET"
+    echo "base   : $BASE"
+    echo "thresh : ${THRESHOLD}% subject similarity"
+    echo
+fi
 
-# Candidate commits = base..source, with patch-id membership vs target.
-#   git cherry <upstream> <head> <limit>  => examines <limit>..<head>,
-#   prefixing '-' if an equivalent patch is already in <upstream>, else '+'.
 SRC_TSV="$(mktemp)"; TGT_TSV="$(mktemp)"
 trap 'rm -f "$SRC_TSV" "$TGT_TSV"' EXIT
 
 git cherry "$TARGET" "$SOURCE" "$BASE" | while read -r flag sha; do
-    printf '%s\t%s\t%s\n' "$flag" "$sha" "$(git show -s --format=%s "$sha")"
+    subject=$(git show -s --format=%s "$sha")
+    printf '%s\t%s\t%s\n' "$flag" "$sha" "$subject"
 done > "$SRC_TSV"
 
-# Target subjects (the already-upstreamed corpus to match against).
 git log --format='%H%x09%s' "$BASE..$TARGET" > "$TGT_TSV"
 
 THRESHOLD="$THRESHOLD" FULL="$FULL" EMIT_SQL="$EMIT_SQL" \
@@ -95,18 +88,18 @@ def toks(subj):
     s = re.sub(r'[^a-z0-9]+', ' ', s)
     return {w for w in s.split() if w and w not in STOP and len(w) > 2}
 
-def load(path):
+def load(path, columns):
     rows = []
     with open(path) as fh:
         for line in fh:
             line = line.rstrip('\n')
             if not line:
                 continue
-            parts = line.split('\t')
+            parts = line.split('\t', columns - 1)
             rows.append(parts)
     return rows
 
-tgt = [(h, s, toks(s)) for h, s in load(tgt_f)]
+tgt = [(h, s, toks(s)) for h, s in load(tgt_f, 2)]
 
 def jaccard(a, b):
     if not a or not b:
@@ -116,45 +109,35 @@ def jaccard(a, b):
 def trunc(s, n):
     return s if full or len(s) <= n else s[:n-1] + "\u2026"
 
-rows = load(src_f)
-print(f"{'#':>3}  {'SHA':<9} {'PID':<3} {'SIM':>4}  {'SUGGEST':<17} SUBJECT")
-print("-" * 100)
-seq = 0
-sql_lines = []
-for r in rows:
-    flag, sha = r[0], r[1]
-    subj = r[2] if len(r) > 2 else ""
-    seq += 1
-    short = sha[:9]
+def escape(s):
+    return s.replace("'", "''")
+
+rows = load(src_f, 3)
+if not emsql:
+    print(f"{'#':>3}  {'SHA':<9} {'PID':<3} {'SIM':>4}  {'HINT':<10} SUBJECT")
+    print("-" * 100)
+for seq, (flag, sha, subj) in enumerate(rows, 1):
     st = toks(subj)
-    best, bestsubj = 0.0, ""
-    for _, ts, tt in tgt:
+    best, bestsha, bestsubj = 0.0, "", ""
+    for th, ts, tt in tgt:
         j = jaccard(st, tt)
         if j > best:
-            best, bestsubj = j, ts
+            best, bestsha, bestsubj = j, th, ts
     simpct = round(best * 100)
+    hints = []
     if flag == '-':
-        suggest = "SKIP-patchid"          # identical patch already on target
-    elif simpct >= thr:
-        suggest = "SKIP-similar"          # reworded/squashed duplicate, verify then skip
-    else:
-        suggest = "CANDIDATE"             # likely genuinely missing — review
-    print(f"{seq:>3}  {short:<9} {flag:<3} {simpct:>3}%  {suggest:<17} {trunc(subj,52)}")
-    if simpct >= thr and bestsubj:
-        print(f"{'':>3}  {'':<9} {'':<3} {'':>4}  {'':<17}   ~ {trunc(bestsubj,70)}")
+        hints.append('patch-id')
+    if bestsha and simpct >= thr:
+        hints.append(f'subject {simpct}%: {bestsha}')
     if emsql:
-        esc = lambda x: x.replace("'", "''")
-        status = {'SKIP-patchid':'skip-similar','SKIP-similar':'skip-similar','CANDIDATE':'pick'}[suggest]
-        sql_lines.append(
-            f"INSERT INTO picks(seq,hash,subject,status,note) VALUES"
-            f"({seq},'{sha}','{esc(subj)}','{status}','{esc(bestsubj)}');")
-
-cand = sum(1 for r in rows
-           if not (r[0] == '-' ))
-print("-" * 100)
-print(f"total={len(rows)}  (PID '-' = identical patch already on target; "
-      f"SIM >= {thr}% = likely reworded duplicate)")
-if emsql and sql_lines:
-    print("\n-- session-DB seed (review before trusting 'status'):")
-    print("\n".join(sql_lines))
+        print("INSERT INTO picks(seq,hash,subject,status,note) VALUES"
+              f"({seq},'{sha}','{escape(subj)}','review','{'; '.join(hints)}');")
+        continue
+    hint = 'patch-id' if flag == '-' else 'subject' if hints else 'none'
+    print(f"{seq:>3}  {sha[:9]} {flag:<3} {simpct:>3}%  {hint:<10} {trunc(subj,52)}")
+    if bestsha and simpct >= thr:
+        print(f"     ~ subject: {bestsha[:9]} {trunc(bestsubj,70)}")
+if not emsql:
+    print("-" * 100)
+    print(f"total={len(rows)}  Review every patch against both tips. PID '-' and SIM are hints only.")
 PY
