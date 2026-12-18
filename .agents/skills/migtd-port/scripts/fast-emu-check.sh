@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# fast-emu-check.sh — the quick per-commit emulation gate used during a
-# cherry-pick / rebase loop. Builds and runs the two fastest AzCVMEmu scenarios
+# fast-emu-check.sh — the quick per-pick emulation gate for selective ports.
+# Builds and runs the two fastest AzCVMEmu scenarios
 # (skip-RA and SPDM skip-RA). This is NOT full CI parity; it is the cheap
 # smoke test you run after EACH pick before moving on. Run the milestone matrix
 # (emu-milestone.sh) at checkpoints and the full gauntlet (see SKILL.md) before

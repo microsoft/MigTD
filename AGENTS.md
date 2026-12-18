@@ -76,8 +76,9 @@ Rules for every AI-assisted change.
 - Preserve load-bearing workarounds.
 - Keep their explanatory comments.
 - Keep code comments focused on current behavior, invariants, and necessary
-  rationale. Remove revision-history narration and stale implementation claims;
-  keep change history in Git. Preserve explanations of required workarounds.
+  rationale. Remove stale claims and descriptions of superseded implementations.
+  Record design decisions and tradeoffs in the
+  [decisions log](.agents/knowledge/decisions-log.md). Leave revision history to Git.
 - Never grow a buffer to mask a bug.
 
 ## Setup and build
@@ -117,7 +118,7 @@ Rules for every AI-assisted change.
   ```
 
 - Require every stage to pass.
-- Stages: `prep`, `format`, `deny`, `main`, `emu`.
+- Stages: `prep`, `format`, `deny`, `library`, `main`, `emu`.
 - Stop on failure.
 - Fix the root cause.
 - Resume from the failed stage.

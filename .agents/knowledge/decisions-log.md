@@ -3,7 +3,7 @@ type: Reference
 title: Engineering Decisions Log
 description: Concrete, non-obvious engineering decisions (feature/commit kept vs. dropped, and why) with commit SHAs and verification steps. Append-only; grows over time.
 tags: [decisions-log, living-document]
-timestamp: 2026-07-26T00:14:16+00:00
+timestamp: 2026-12-16T23:30:00+00:00
 ---
 
 # Engineering Decisions Log
@@ -77,3 +77,30 @@ timestamp: 2026-07-26T00:14:16+00:00
   enrollment, firmware, and offline hashing use the same formula. See
   [the anchor contract](../../doc/policy_v2.md#direct-signer-anchor-enrollment)
   and `src/policy/src/v2/measurement.rs`.
+
+- **Confirm port duplicates by code, not subjects.** Subject similarity and
+  patch-id only suggest that a commit is already upstream. Reviewers repeatedly
+  found commits skipped on title matches whose code was missing or only
+  partially present. Before skipping, compare the actual diff with the target.
+  See [migtd-port](../skills/migtd-port/SKILL.md).
+
+- **AI attribution uses only `Assisted-by:`.** Earlier guidance allowed AI
+  `Co-developed-by:` and `Co-authored-by:` trailers, which contradicted
+  [`AGENTS.md`](../../AGENTS.md). Removed in favor of the single
+  `Assisted-by:` trailer next to the human DCO sign-off.
+
+- **Separate assessment, rebase and port.** A plain rebase requires conflict
+  resolution and history verification, not the selective port's per-pick CI.
+  The [candidate report](../skills/migtd-port/scripts/find-port-candidates.sh)
+  starts every patch in review; a later revert can invalidate a patch-ID hit.
+
+- **Compare EMU cases by command, not count.** The extra local CoRIM rebind
+  masked a missing `policy-v2-self` case when both lists had the same length.
+  Keep the [workflow matrix](../../.github/workflows/integration-emu.yml)
+  separate from local regressions and supporting checks.
+
+- **Keep code comments about the current implementation.** Obsolete behavior
+  can be mistaken for a requirement. Explain the current constraint and its
+  rationale inline, record design tradeoffs here and leave revision history
+  to Git. Commit messages can describe the prior behavior a patch changes.
+  See the [review guidance](../skills/migtd-review/SKILL.md#11-things-to-avoid).

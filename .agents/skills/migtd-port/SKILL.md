@@ -1,166 +1,100 @@
 ---
 name: migtd-port
-description: Port the Microsoft `integration` branch onto an intel/main-based branch in the MigTD repo by cherry-picking (or rebasing) only the not-yet-upstreamed commits, then validating each pick with cargo fmt + the AzCVMEmu integration tests. Use when asked to "port integration to intel/main", "cherry-pick the integration branch", "rebase integration onto intel/main", "bring integration changes to integration2", or to forward-port Microsoft MigTD changes upstream.
+description: Compare Microsoft MigTD integration changes with an Intel-based target, identify missing or partial patches, and selectively forward-port them. Use for integration-to-integration2 ports and upstream candidate assessment. Not for a plain rebase or a parent repository gitlink update.
 ---
 
 # MigTD Port (integration → intel/main)
 
-Workflow + reusable scripts for moving the **remaining** Microsoft-fork changes from
-the `integration` branch onto a branch based on `intel/main` (e.g. `integration2`,
-or a fresh upstream PR branch). The hard part is **not** the mechanical cherry-pick —
-it is figuring out which commits are *genuinely missing* versus already upstreamed in
-reworded/squashed form, and never reverting the target branch's own improvements.
+## 1. Choose the requested operation
 
-Pairs with the **migtd-review** skill (trust model, build features, full CI gauntlet).
-Read that skill's §1 before reasoning about any behavioural conflict you resolve here.
+- **Rebase only:** replay the requested range and resolve necessary conflicts.
+  Verify ancestry and `git range-diff`. For a moving upstream fetch it again
+  before finishing and rebase again if it advanced. Respect pinned SHAs.
+  Stop there: no selective picks, extra CI, formatting, docs or unrelated fixes.
+- **Assessment:** compare and report the dispositions below. Do not touch
+  the worktree, prepare dependencies or start tests.
+- **Selective port:** carry just the requested missing behavior onto the
+  target. Read the [review playbook](../migtd-review/SKILL.md) before
+  resolving behavioral conflicts. Use the verification ladder below.
 
----
+## 2. Pin and compare both tips
 
-## 1. The core problem (read FIRST)
-
-- The **majority of `integration`'s work has already been upstreamed** to `intel/main`
-  in *reworded and/or squashed* form. A naive `git cherry-pick base..integration`
-  re-applies dozens of already-present commits and conflicts on ~80% of them.
-- `git cherry` (patch-id) **under-detects** duplicates: upstreaming refines the patch,
-  so the patch-id differs even though the change is present. `git cherry` only catches
-  byte-identical cherry-picks (`-`).
-- **Commit-message similarity is the reliable "already there" signal.** Subjects survive
-  upstreaming mostly intact (often just gaining a `type(scope):` prefix). Matching each
-  `integration` subject against the target branch's subjects finds the reworded dupes.
-- Therefore: **detect → human-review → pick only the residue → verify each pick.**
-  Never blind-pick. The end state must converge toward the `integration` *tip behaviour*,
-  but must **keep** the target branch's CI/dependency improvements and any fix the target
-  already carries in a better form.
-
-### Topology & remotes
-
-```
-intel     https://github.com/intel/MigTD.git      # upstream target base (intel/main)
-origin    https://github.com/<user alias>/MigTD.git # personal fork; carries origin/integration
-upstream  https://github.com/microsoft/MigTD.git   # Microsoft fork (integration originates here)
-```
-
-- `integration` = Microsoft-fork dev branch (downstream of `intel/main` + lots of extra work).
-- Target = an `intel/main`-based branch you are forward-porting onto.
-- `merge-base integration <target>` is the common ancestor; everything after it on
-  `integration` is a *candidate*, everything after it on the target is the
-  *already-upstreamed corpus* you match against.
-
----
-
-## 2. Always-skip categories
-
-These are decided up front (the user's standing rules for this port). Mark them skip
-without per-commit debate:
-
-| Category | Rule |
-|---|---|
-| **CI workflow SHA / action bumps** | The target (intel/main) owns its CI. Do **not** port `integration`'s CI bumps. Keep the target's. |
-| **Dependency *downgrades*** | Never move a dep backwards. If `integration` pins an older version than the target, keep the target's newer pin. |
-| **`sh_script/fuzzing.sh`** | Skip — target keeps its own. |
-| **Anything the target lacks a commit for** | If `integration` has no commit introducing a change (it's just an older state), that's not a change to port — keep the target's version. |
-| **Commits with a high subject-similarity match on target** | Already upstreamed. Verify the diff is equivalent, then skip. |
-
-Everything else is a **CANDIDATE** → review its actual diff → keep or skip with a reason.
-
----
-
-## 3. The workflow
-
-```
-0. preparation     bash sh_script/preparation.sh         # once per fresh checkout / submodule update
-1. safety tag      git tag <target>-backup-before-port   # so you can always get back
-2. detect          scripts/find-port-candidates.sh ...   # table of keep/skip suggestions
-3. triage          record decisions in the `picks` session table (see §5)
-4. pick loop       per CANDIDATE:  git cherry-pick <sha>  ->  resolve  ->  scripts/port-verify.sh
-5. milestone       scripts/emu-milestone.sh               # after each batch / after a squash/drop
-6. full CI parity  migtd-review run-ci-gauntlet.sh        # before pushing (all 4 workflows)
-7. push            --force-with-lease to a PERSONAL fork only; never a shared branch
-```
-
-### Step 2 — detect
+Resolve remotes by URL: `origin` can be a personal fork or `microsoft/MigTD`.
+Fetch the requested remote refs, record both SHAs, and confirm the target
+base (often `intel/MigTD`'s `main`). Preserve local-only source commits.
+Run from the MigTD worktree root:
 
 ```bash
 .agents/skills/migtd-port/scripts/find-port-candidates.sh \
-    --source origin/integration --target <target-branch> --base <baseline-sha>
+    --source <source-sha> --target <target-sha>
 ```
 
-Prints a numbered table; each row is tagged:
-- `SKIP-patchid` — identical patch already on target (`git cherry` `-`). Safe skip.
-- `SKIP-similar` — subject ≥ threshold% similar to a target commit → reworded duplicate.
-  **Verify the diff, then skip.**
-- `CANDIDATE` — no good match → likely genuinely missing. **Review the diff and decide.**
+The default base is the merge base. `--base <sha>` sets an **exclusive**
+source boundary. The table covers source-only non-merge commits; inspect
+`git log --merges <base>..<source>` separately for merge resolutions.
 
-Add `--sql` to emit `INSERT INTO picks(...)` seed rows for the session DB, and `--full`
-to see untruncated subjects. The suggestion is a *starting point* — you still read diffs.
+- `PID -` means an equivalent patch occurred in target history. A later
+  commit can undo it. `SIM` compares subjects; the displayed target SHA
+  is a **subject** match, not necessarily the matching patch.
+- Neither signal decides a pick or skip. An unmatched patch may already
+  be present after a squash. Read `git show <sha>`, later edits and reverts
+  on both branches, and the actual code and tests at both tips.
+- Record source SHA, target evidence, dependencies, disposition and reason.
+  Skip equivalent or superseded behavior, adapt partial changes and pick
+  missing ones. Keep target-only improvements, CI pins, newer dependencies
+  and `sh_script/fuzzing.sh`. Do not discard a mixed commit wholesale.
 
-### Step 4 — the per-pick gate (MANDATORY after every pick)
+## 3. Track decisions
 
-After each `git cherry-pick` and conflict resolution:
-
-```bash
-.agents/skills/migtd-port/scripts/port-verify.sh
-```
-
-It runs, fastest-first, stopping at the first failure:
-1. `cargo fmt` (apply — picks frequently need reformatting; commit the reformat)
-2. `cargo fmt --check`
-3. `cargo xtask lib-test --crates migtd` (migtd unit tests + feature matrix)
-4. `fast-emu-check.sh` (skip-RA + SPDM skip-RA emulation smoke)
-
-Use `--no-emu` only for doc-only / non-boundary picks. Fix failures **before** the next
-pick — do not pile commits on top of a broken one (use `git rebase -i` to fold/drop).
-
----
-
-## 4. Verification ladder
-
-Three tiers, cheap → expensive. Do **not** skip straight to push.
-
-| Tier | Script | Scope | When |
-|---|---|---|---|
-| fast | `scripts/fast-emu-check.sh` | 2 emu scenarios (skip-RA, SPDM skip-RA) | after **every** pick (via `port-verify.sh`) |
-| milestone | `scripts/emu-milestone.sh` | 8 curated emu scenarios | after a batch of picks / after a drop or squash |
-| full CI | `.agents/skills/migtd-review/scripts/run-ci-gauntlet.sh` | 18 workflow EMU scenarios + CoRIM rebind (19 total), library checks + 32 `cargo image` + format + deny | before pushing |
-
-For just the full emu matrix or just the firmware builds:
-```bash
-.agents/skills/migtd-review/scripts/run-ci-gauntlet.sh --only emu
-.agents/skills/migtd-review/scripts/run-ci-gauntlet.sh --only main
-```
-
-Why a fast gate per-pick and not the full 19 every time: the full emu matrix is ~20–40
-min; the 2-scenario gate is a couple of minutes and catches the overwhelming majority of
-broken picks (build break, fmt, obvious logic regressions). The milestone (8) and full
-(19) tiers catch policy-v2 / rebind / key-rotation specific regressions.
-
-> **migtdemu.sh is not parallel-safe** (hardcoded port 8001, `taskset -c 0`, fixed log
-> names, shared `target/release/migtd`). Run emu scenarios **sequentially**. The scripts
-> here already do.
-
----
-
-## 5. Tracking decisions — the `picks` session table
-
-Use the per-session SQLite DB (not a markdown file) to track every candidate. Schema used
-in the worked example (`seq, hash, subject, status, note, pick_order`):
+For a long port, create a fresh session-local SQLite table for the compared
+pair. Use `--sql` for seed statements instead of the display table. Every
+row starts at `review`. Never overwrite earlier decisions on resume.
 
 ```sql
--- statuses: 'pick' | 'done' | 'skip-similar' | 'skip-user' | 'skip-coupled'
-UPDATE picks SET status='done', pick_order=<n> WHERE seq=<k>;   -- after a successful pick
-SELECT seq, hash, subject FROM picks WHERE status='pick' ORDER BY seq;  -- remaining work
+CREATE TABLE picks (
+  seq INTEGER PRIMARY KEY, hash TEXT UNIQUE NOT NULL, subject TEXT,
+  status TEXT NOT NULL, note TEXT, pick_order INTEGER
+);
+SELECT seq, hash, subject, note FROM picks WHERE status='review' ORDER BY seq;
 ```
 
-Seed it from `find-port-candidates.sh --sql`, then correct statuses as you review diffs.
-This survives context summarisation and lets you resume mid-port.
+Set `status` to `pick`, `adapt` or `skip` **after** comparison. Record
+evidence in `note`; mark a carried change `done` with its resulting SHA
+and pick order after checking it. Reconcile the ledger with HEAD on resume.
 
----
+## 4. Apply and verify a selective port
 
-## 6. Conflict-resolution patterns & gotchas (learned)
+Use a clean isolated target worktree, keep a local backup ref and apply
+reviewed changes in dependency order. Follow [AGENTS.md](../../../AGENTS.md)
+for setup after checkout or dependency changes and for documentation-only
+changes. Run EMU **serially**: scenarios share port 8001, logs and binaries.
+
+1. **Each code pick:** `.agents/skills/migtd-port/scripts/port-verify.sh --no-fmt-apply`
+   checks format, runs `cargo xtask lib-test --crates migtd` and two fast
+   EMU cases. Format only touched files. Use `--no-emu` only for non-boundary
+   changes. Stop at failures before taking another pick.
+2. **Batch milestone:** generate the signed and rotation fixtures with
+   `./sh_script/build_AzCVMEmu_policy_and_test.sh --mock-report --skip-test`
+   before `.agents/skills/migtd-port/scripts/emu-milestone.sh`. Its eight
+   scenarios do not replace the full gate.
+3. **Before pushing code:** run `.agents/skills/migtd-review/scripts/run-ci-gauntlet.sh`.
+   See the [verification checklist](../../knowledge/verification-and-checklist.md).
+   If local CI is excluded, leave any unmet publication gate explicit and
+   keep the work local.
+4. Review `git diff <target-sha> HEAD` for accidental regressions. Compare
+   ported behavior against the source tip, including conflict resolutions.
+   Report unexplained differences and unreviewed decisions. Publish only
+   when authorized and only to a personal fork.
+
+## 5. Conflict-resolution patterns & gotchas
 
 - **Prefer the target's structure.** When a pick conflicts because the target refactored a
   function signature or moved code, re-express the *intent* of the `integration` commit on
   top of the target's structure — do not drag the old structure back.
+- **Check ported comments against the resulting code.** Keep the reasons
+  for active workarounds, not obsolete source behavior or a narrative of
+  the conflict. Record lasting design choices in the
+  [decisions log](../../knowledge/decisions-log.md). Git records the change history.
 - **Gate on what the target gates on.** Example from the integration2 port: init-TDINFO /
   servtd code is gated on `policy_v2` on the target, not `all(vmcall-raw, policy_v2)`.
   Keep the target's gate.
@@ -169,16 +103,14 @@ This survives context summarisation and lets you resume mid-port.
   together. Bind root certificate DER, full Subject DN DER, and dedicated EKU,
   not SAN. Verify producer/runtime agreement after resolving conflicts; see
   [the contract](../../../doc/policy_v2.md#direct-signer-anchor-enrollment).
-- **Split partial picks.** A single `integration` commit often bundles a keeper + a part
-  that's already upstreamed or out-of-scope. Cherry-pick with `-n`, then `git reset`/`git
-  checkout -p` to stage only the keeper hunks. Note the split in the `picks.note`.
+- **Split partial picks.** In a clean worktree use `git cherry-pick -n`,
+  adapt only the missing hunks and inspect `git diff --cached` and `git diff`
+  before committing. Record what was excluded and why.
 - **Combine related picks** when several `integration` commits implement one logical change
   (e.g. all "truncate long logs" tweaks) — fold them into one commit. Ask the user before
   combining if it's non-obvious.
-- **Watch `git rerere`.** It can replay a *wrong* prior resolution (seen: a duplicate
-  `igvm-attest` key injected into `Cargo.toml`). If a resolution looks off, `git
-  checkout --conflict=merge <file>` and redo by hand; disable rerere before a big rebase if
-  it has a bad cached resolution.
+- **Watch `git rerere`.** Inspect automatic resolutions for stale edits,
+  such as duplicate `igvm-attest` keys in `Cargo.toml`.
 - **Dropping an obsolete commit** mid-stack: `git rebase --onto <sha>~1 <sha> <branch>`.
   Re-run the milestone tier afterward — a "clean" drop can still change behaviour.
 - **Feature-build footguns**: migtd default feature is `virtio-vsock` (no `vmcall-raw`); lib
@@ -189,11 +121,14 @@ This survives context summarisation and lets you resume mid-port.
 
 ---
 
-## 7. Commit message conventions
+## 6. Commit message conventions
 
-- Brief, precise, conventional-commit style subject (`type(scope): summary`).
+- Use `type(scope): summary` and a short body explaining the problem, why
+  the change is needed and what this particular patch does.
 - Add a **`Signed-off-by:`** trailer (DCO — upstream PRs require it). `git commit -s`.
-- For AI-assisted work, add **`Co-developed-by:`** for the AI contribution (user preference).
+- For AI-assisted work, add `Assisted-by: AGENT_NAME:MODEL_VERSION` per
+  [`AGENTS.md`](../../../AGENTS.md). Never name an AI in `Co-developed-by:`,
+  `Co-authored-by:`, or `Signed-off-by:`.
 - Cherry-picks: keep `git cherry-pick -x` (adds `(cherry picked from commit …)`) when the
   provenance is useful for an upstream PR; drop it when squashing/reworking.
 - Keep PR branches single-purpose (one logical change per upstream PR), e.g. `hash_fix`,
@@ -202,13 +137,9 @@ This survives context summarisation and lets you resume mid-port.
 
 ---
 
-## 8. References
+## 7. References
 
 - `references/port-playbook.md` — durable heuristics + the worked integration→integration2
   example (categories, counts, the specific keep/skip decisions and why).
-- `scripts/find-port-candidates.sh` — keep/skip detection (patch-id + subject similarity).
-- `scripts/port-verify.sh` — the after-every-pick gate (fmt + lib-test + fast emu).
-- `scripts/fast-emu-check.sh` — 2-scenario emu smoke.
-- `scripts/emu-milestone.sh` — 8-scenario emu checkpoint.
-- migtd-review skill — trust model (§1), build features, and `run-ci-gauntlet.sh` for full
-  CI coverage (format + deny + library + 32 image builds + 19 emu).
+- [Review playbook](../migtd-review/SKILL.md) — trust model, feature
+  selection and local verification.
