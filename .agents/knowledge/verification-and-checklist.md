@@ -53,11 +53,13 @@ Git-free exports use the SDK's `servtd_attest_preparation OFFLINE_BUILD=1`;
 the SDK no longer has `external/sgx-emm/create_symlink.sh`.
 Run `bash src/attestation/test-prune-unused-linux-sgx.sh` for pruning changes.
 
-## Verification — all five CI workflows MUST pass, no exceptions
+## Pre-push verification for MigTD code
 
-The project standard is that **every test in every workflow passes** before a
-change is considered done. Use the gauntlet script as the standard pre-push
-verification:
+Start with the smallest applicable check. Before pushing code, require the
+full local gauntlet and any additional applicable checks in
+[AGENTS.md](../../AGENTS.md). Assessment, documentation-only changes and a
+plain rebase do not trigger this workflow. If a required check cannot run,
+report it as outstanding and do not publish.
 
 ```bash
 .agents/skills/migtd-review/scripts/run-ci-gauntlet.sh
@@ -66,11 +68,17 @@ verification:
 .agents/skills/migtd-review/scripts/run-ci-gauntlet.sh --only emu    # one stage
 ```
 
-Stages mirror the five workflows: **format → deny → library → main → emu**
-(after `prep`). The EMU stage includes artifact/verifier and CoRIM policy
-checks, all 20 matrix scenarios, and an additional CoRIM rebind (21 total).
-The script stops at the first failure. **Fix the root cause;
-don't skip ahead.**
+After `prep`, the local stages are **format → deny → library → main → emu**.
+The [EMU workflow](../../.github/workflows/integration-emu.yml) has 21
+matrix cases. The [runner](../skills/migtd-review/scripts/run-ci-gauntlet.sh)
+includes `policy-v2-self` and adds a local `corim-rebind` regression (22
+emulator invocations). TLS evidence, quote reuse, artifact/verifier and
+CoRIM contract checks are not additional scenarios. Compare commands and
+fixtures, not just totals, when the matrix changes.
+
+Stop at the first mandatory failure. Fix the cause and resume from that
+stage. `--only` is a targeted check, not evidence of a full run. A local
+pass is distinct from the hosted workflow results for a particular SHA.
 
 Generated JSON mappings use `svnMappings[].tdMeasurements.servtdInfoHash`.
 The asymmetric CoRIM fixture generator must read that field, not the legacy
@@ -127,4 +135,5 @@ and [integration testing](integration-testing.md) for the QEMU/vsock test layer.
 7. Every commit is `-s` signed-off by the configured human, including debug / `REVERTME`?
 8. Commit messages brief and accurate (problem + high-level solution)?
 9. No unrelated changes piled into one commit?
-10. Pushed only to a personal fork remote (`--force-with-lease` if rewriting)?
+10. If authorized to push, verified the personal fork and remote SHA
+    (explicit `--force-with-lease=<branch>:<known-sha>` for a rewrite)?

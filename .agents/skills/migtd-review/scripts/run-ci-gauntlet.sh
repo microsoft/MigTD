@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# run-ci-gauntlet.sh — exercise the full MigTD CI test surface locally and
+# run-ci-gauntlet.sh — exercise the five MigTD workflows below locally and
 # stop at the first failure so an agent can fix it before continuing.
 #
 # Mirrors:
@@ -30,11 +30,6 @@ set -o pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$REPO_ROOT"
 
-LOG_DIR="$REPO_ROOT/target/ci-gauntlet"
-mkdir -p "$LOG_DIR"
-SUMMARY="$LOG_DIR/summary.txt"
-: > "$SUMMARY"
-
 STAGES=(prep format deny library main emu)
 FROM_STAGE="prep"
 ONLY_STAGE=""
@@ -49,16 +44,24 @@ while [ $# -gt 0 ]; do
             printf '%s\n' "${STAGES[@]}"
             exit 0
             ;;
-        --from)
-            FROM_STAGE="$2"; shift 2 ;;
-        --only)
-            ONLY_STAGE="$2"; shift 2 ;;
+        --from|--only)
+            if [[ $# != 2 || $2 == *[[:space:]]* || " ${STAGES[*]} " != *" $2 "* ]]; then
+                echo "expected $1 followed by one of: ${STAGES[*]}" >&2
+                exit 2
+            fi
+            if [[ $1 == --from ]]; then FROM_STAGE=$2; else ONLY_STAGE=$2; fi
+            shift 2 ;;
         *)
             echo "unknown arg: $1" >&2
             exit 2
             ;;
     esac
 done
+
+LOG_DIR="$REPO_ROOT/target/ci-gauntlet"
+mkdir -p "$LOG_DIR" || exit 1
+SUMMARY="$LOG_DIR/summary.txt"
+: > "$SUMMARY" || exit 1
 
 # stage-runner state
 CURRENT_STAGE=""
@@ -138,6 +141,28 @@ banner() {
     CURRENT_STAGE="$1"
     echo "" | tee -a "$SUMMARY"
     echo "============== stage: $CURRENT_STAGE ==============" | tee -a "$SUMMARY"
+}
+
+prepare_self_policy() {
+    # Keep the signed TD Identity compact, as in integration-emu.yml.
+    jq -ce '.policyData.policy[0].global.tcb.tcbDate.reference = "self"' \
+        config/AzCVMEmu/policy_v2_signed.json > target/emu-policy-v2-self.json
+}
+
+verify_migration_quotes() {
+    local log count
+    for log in migtd_migration_source.log migtd_migration_destination.log; do
+        count=$(grep -ac "Quote generated successfully" "$log")
+        if [[ $count != 1 ]]; then
+            echo "Expected one local quote in $log, got ${count:-no log}"
+            return 1
+        fi
+    done
+}
+
+step_policy_migration() {
+    step "$@"
+    step "${1}__quote-reuse" verify_migration_quotes
 }
 
 verify_corim_runtime() {
@@ -276,6 +301,8 @@ if stage_should_run emu; then
     step corim-policy__prepare python3 sh_script/prepare_AzCVMEmu_corim_policy.py \
         --base config/AzCVMEmu/policy_v2_signed.json \
         --output target/emu-corim-policy.json
+    step tls-local-evidence cargo test --locked -p crypto -p migtd --lib \
+        --features migtd/main,migtd/policy_v2
     step emu-artifacts python3 sh_script/test_migtdemu_artifacts.py
     step servtd-artifact-loading cargo test --locked -p migtd -p td-shim-interface-emu \
         --no-default-features \
@@ -301,26 +328,29 @@ if stage_should_run emu; then
         sh_script/corim_cli_helpers.sh \
         sh_script/gen_asymmetric_servtd_corim_fixture.sh
 
-    # 1. skip-ra
     step skip-ra__build cargo build \
         --features AzCVMEmu,test_disable_ra_and_accept_all --no-default-features
     step skip-ra ./migtdemu.sh --skip-ra --debug --both --no-sudo --log-level info
 
-    # 2. policy-v2
-    step policy-v2 ./migtdemu.sh --policy-v2 \
+    step_policy_migration policy-v2 ./migtdemu.sh --policy-v2 \
         --policy-file ./config/AzCVMEmu/policy_v2_signed.json \
         --policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain.pem \
         --servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed.json \
         --mock-report --both --no-sudo --log-level info
 
-    # 3. policy-v2-igvm
-    step policy-v2-igvm ./migtdemu.sh --policy-v2 \
+    step_policy_migration policy-v2-igvm ./migtdemu.sh --policy-v2 \
         --policy-file ./config/AzCVMEmu/policy_v2_signed.json \
         --policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain.pem \
         --servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed.json \
         --mock-report --features igvm-attest --both --no-sudo --log-level info
 
-    # 4. rebind-skip-ra
+    step policy-v2-self__prepare prepare_self_policy
+    step_policy_migration policy-v2-self ./migtdemu.sh --policy-v2 \
+        --policy-file ./target/emu-policy-v2-self.json \
+        --policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain.pem \
+        --servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed.json \
+        --mock-report --both --no-sudo --log-level info
+
     step rebind-skip-ra__build cargo build \
         --features AzCVMEmu,policy_v2,test_disable_ra_and_accept_all --no-default-features
     step rebind-skip-ra ./migtdemu.sh --operation rebind --policy-v2 \
@@ -329,7 +359,6 @@ if stage_should_run emu; then
         --servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed.json \
         --skip-ra --debug --both --no-sudo --log-level info
 
-    # 5. rebind-mock
     step rebind-mock ./migtdemu.sh --operation rebind --policy-v2 \
         --policy-file ./config/AzCVMEmu/policy_v2_signed.json \
         --policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain.pem \
@@ -343,22 +372,19 @@ if stage_should_run emu; then
     step rebind-v1-mock ./migtdemu.sh --operation rebind \
         --mock-report --both --no-sudo --log-level info
 
-    # 6. spdm-skip-ra
     export SPDM_CONFIG="$REPO_ROOT/config/spdm_config.json"
     step spdm-skip-ra__build cargo build \
         --features AzCVMEmu,test_disable_ra_and_accept_all,spdm_attestation --no-default-features
     step spdm-skip-ra ./migtdemu.sh --skip-ra --debug --features spdm_attestation \
         --both --no-sudo --log-level info
 
-    # 7. spdm-policy-v2
-    step spdm-policy-v2 ./migtdemu.sh --policy-v2 \
+    step_policy_migration spdm-policy-v2 ./migtdemu.sh --policy-v2 \
         --policy-file ./config/AzCVMEmu/policy_v2_signed.json \
         --policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain.pem \
         --servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed.json \
         --mock-report --features spdm_attestation --both --no-sudo --log-level info
 
-    # 8. corim-migration
-    step corim-migration ./migtdemu.sh --policy-v2 \
+    step_policy_migration corim-migration ./migtdemu.sh --policy-v2 \
         --policy-file ./target/emu-corim-policy.json \
         --signer-anchor-file ./src/policy/test/policy_v2/corim/signer_anchor.bin \
         --src-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_shared.corim \
@@ -373,7 +399,7 @@ if stage_should_run emu; then
     step corim-identity__prepare python3 sh_script/prepare_AzCVMEmu_corim_policy.py \
         --base config/AzCVMEmu/policy_v2_signed.json \
         --output target/emu-corim-identity-policy.json --with-identity
-    step spdm-corim-identity ./migtdemu.sh --policy-v2 \
+    step_policy_migration spdm-corim-identity ./migtdemu.sh --policy-v2 \
         --policy-file ./target/emu-corim-identity-policy.json \
         --signer-anchor-file ./src/policy/test/policy_v2/corim/signer_anchor.bin \
         --src-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_shared.corim \
@@ -383,7 +409,7 @@ if stage_should_run emu; then
         target/emu-corim-identity-policy.json \
         src/policy/test/policy_v2/corim/signer_anchor.bin
 
-    # 9. corim-rebind
+    # Additional local regression outside the workflow matrix.
     step corim-rebind ./migtdemu.sh --operation rebind --policy-v2 \
         --policy-file ./target/emu-corim-policy.json \
         --signer-anchor-file ./src/policy/test/policy_v2/corim/signer_anchor.bin \
@@ -394,7 +420,6 @@ if stage_should_run emu; then
         target/emu-corim-policy.json \
         src/policy/test/policy_v2/corim/signer_anchor.bin
 
-    # 10. corim-asymmetric-migration
     step corim-asymmetric__generate ./sh_script/gen_asymmetric_servtd_corim_fixture.sh
     step corim-asymmetric-migration ./migtdemu.sh --policy-v2 \
         --policy-file ./config/AzCVMEmu/policy_v2_corim_asymmetric.json \
@@ -404,7 +429,6 @@ if stage_should_run emu; then
         --mock-report --features spdm_attestation --both --no-sudo --log-level info
     step corim-asymmetric-migration__verify verify_asymmetric_corim
 
-    # 11. spdm-rebind-skip-ra
     step spdm-rebind-skip-ra__build cargo build \
         --features AzCVMEmu,policy_v2,test_disable_ra_and_accept_all,spdm_attestation --no-default-features
     step spdm-rebind-skip-ra ./migtdemu.sh --operation rebind --policy-v2 \
@@ -413,12 +437,10 @@ if stage_should_run emu; then
         --servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed.json \
         --skip-ra --debug --features spdm_attestation --both --no-sudo --log-level info
 
-    # 12. mock-quote-retry
     step mock-quote-retry ./migtdemu.sh --mock-report --mock-quote-retry \
         --features igvm-attest --both --no-sudo --log-level info
 
-    # 13. policy-v2-key-rotation
-    step policy-v2-key-rotation ./migtdemu.sh --policy-v2 \
+    step_policy_migration policy-v2-key-rotation ./migtdemu.sh --policy-v2 \
         --src-policy-file ./config/AzCVMEmu/policy_v2_signed_a.json \
         --src-policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain_a.pem \
         --src-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_a.json \
@@ -427,8 +449,7 @@ if stage_should_run emu; then
         --dst-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_b.json \
         --mock-report --both --no-sudo --log-level info
 
-    # 14. policy-v2-key-rotation-igvm
-    step policy-v2-key-rotation-igvm ./migtdemu.sh --policy-v2 \
+    step_policy_migration policy-v2-key-rotation-igvm ./migtdemu.sh --policy-v2 \
         --src-policy-file ./config/AzCVMEmu/policy_v2_signed_a.json \
         --src-policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain_a.pem \
         --src-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_a.json \
@@ -437,8 +458,7 @@ if stage_should_run emu; then
         --dst-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_b.json \
         --mock-report --features igvm-attest --both --no-sudo --log-level info
 
-    # 15. spdm-policy-v2-key-rotation
-    step spdm-policy-v2-key-rotation ./migtdemu.sh --policy-v2 \
+    step_policy_migration spdm-policy-v2-key-rotation ./migtdemu.sh --policy-v2 \
         --src-policy-file ./config/AzCVMEmu/policy_v2_signed_a.json \
         --src-policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain_a.pem \
         --src-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_a.json \
@@ -447,8 +467,7 @@ if stage_should_run emu; then
         --dst-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_b.json \
         --mock-report --features spdm_attestation --both --no-sudo --log-level info
 
-    # 16. policy-v2-policy-mapping-rotation
-    step policy-v2-policy-mapping-rotation ./migtdemu.sh --policy-v2 \
+    step_policy_migration policy-v2-policy-mapping-rotation ./migtdemu.sh --policy-v2 \
         --src-policy-file ./config/AzCVMEmu/policy_v2_signed_a.json \
         --src-policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain_a.pem \
         --src-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_a.json \
@@ -457,8 +476,7 @@ if stage_should_run emu; then
         --dst-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_pm_b.json \
         --mock-report --both --no-sudo --log-level info
 
-    # 17. policy-v2-all-chains-rotation
-    step policy-v2-all-chains-rotation ./migtdemu.sh --policy-v2 \
+    step_policy_migration policy-v2-all-chains-rotation ./migtdemu.sh --policy-v2 \
         --src-policy-file ./config/AzCVMEmu/policy_v2_signed_a.json \
         --src-policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain_a.pem \
         --src-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_a.json \
@@ -467,7 +485,6 @@ if stage_should_run emu; then
         --dst-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_pmi_b.json \
         --mock-report --both --no-sudo --log-level info
 
-    # 18. policy-v2-revoked
     step policy-v2-revoked__build cargo build --release \
         --features AzCVMEmu,policy_v2,test_mock_report,servtd_corim --no-default-features
     step policy-v2-revoked__prepare python3 sh_script/prepare_AzCVMEmu_corim_policy.py \
