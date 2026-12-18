@@ -91,6 +91,10 @@ changes. Run EMU **serially**: scenarios share port 8001, logs and binaries.
 - **Prefer the target's structure.** When a pick conflicts because the target refactored a
   function signature or moved code, re-express the *intent* of the `integration` commit on
   top of the target's structure — do not drag the old structure back.
+- **Check ported comments against the resulting code.** Keep the reasons
+  for active workarounds, not obsolete source behavior or a narrative of
+  the conflict. Record lasting design choices in the
+  [decisions log](../../knowledge/decisions-log.md). Git records the change history.
 - **Gate on what the target gates on.** Example from the integration2 port: init-TDINFO /
   servtd code is gated on `policy_v2` on the target, not `all(vmcall-raw, policy_v2)`.
   Keep the target's gate.

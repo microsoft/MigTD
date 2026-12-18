@@ -98,3 +98,9 @@ timestamp: 2026-12-16T23:30:00+00:00
   masked a missing `policy-v2-self` case when both lists had the same length.
   Keep the [workflow matrix](../../.github/workflows/integration-emu.yml)
   separate from local regressions and supporting checks.
+
+- **Keep code comments about the current implementation.** Obsolete behavior
+  can be mistaken for a requirement. Explain the current constraint and its
+  rationale inline, record design tradeoffs here and leave revision history
+  to Git. Commit messages can describe the prior behavior a patch changes.
+  See the [review guidance](../skills/migtd-review/SKILL.md#11-things-to-avoid).
