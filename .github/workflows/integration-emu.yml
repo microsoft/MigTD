@@ -99,19 +99,28 @@ jobs:
             test-command: "./migtdemu.sh --policy-v2 --policy-file ./config/AzCVMEmu/policy_v2_signed.json --policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain.pem --servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed.json --mock-report --features spdm_attestation --both --no-sudo --log-level info"
             artifact-name: "spdm-policy-v2-test-logs"
 
-          - test-name: "CoRIM with Direct Signer Anchor and Certificate Rotation"
+          - test-name: "Shared CoRIM with Direct Signer Anchor and Certificate Rotation"
             test-type: "policy-v2-corim"
             install-jq: 'true'
             timeout-seconds: 900
-            test-command: "./migtdemu.sh --policy-v2 --policy-file ./target/emu-corim-policy.json --signer-anchor-file ./src/policy/test/policy_v2/corim/signer_anchor.bin --src-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping.corim --dst-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_san_mismatch.corim --mock-report --both --no-sudo --log-level info"
+            test-command: "./migtdemu.sh --policy-v2 --policy-file ./target/emu-corim-policy.json --signer-anchor-file ./src/policy/test/policy_v2/corim/signer_anchor.bin --src-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_shared.corim --dst-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_san_mismatch.corim --mock-report --both --no-sudo --log-level info"
             artifact-name: "policy-v2-corim-test-logs"
 
-          - test-name: "SPDM CoRIM with Optional JSON Identity"
+          - test-name: "SPDM Shared CoRIM with Optional JSON Identity"
             test-type: "spdm-policy-v2-corim-identity"
             install-jq: 'true'
             timeout-seconds: 900
-            test-command: "./migtdemu.sh --policy-v2 --policy-file ./target/emu-corim-policy.json --signer-anchor-file ./src/policy/test/policy_v2/corim/signer_anchor.bin --src-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping.corim --dst-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_no_san.corim --mock-report --features spdm_attestation --both --no-sudo --log-level info"
+            test-command: "./migtdemu.sh --policy-v2 --policy-file ./target/emu-corim-policy.json --signer-anchor-file ./src/policy/test/policy_v2/corim/signer_anchor.bin --src-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_shared.corim --dst-servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping_no_san.corim --mock-report --features spdm_attestation --both --no-sudo --log-level info"
             artifact-name: "spdm-policy-v2-corim-identity-test-logs"
+
+          # The source CoRIM maps the mock TDINFO hash while the destination
+          # CoRIM does not, requiring lookup through the authenticated peer.
+          - test-name: "CoRIM Asymmetric Peer SVN Lookup (Mock Report)"
+            test-type: "corim-asymmetric-migration"
+            install-jq: 'true'
+            timeout-seconds: 900
+            test-command: "./migtdemu.sh --policy-v2 --policy-file ./config/AzCVMEmu/policy_v2_corim_asymmetric.json --signer-anchor-file ./config/AzCVMEmu/servtd_signer_anchor_asymmetric.bin --src-servtd-corim-file ./config/AzCVMEmu/tcb_mapping_corim_asymmetric_src.cose --dst-servtd-corim-file ./config/AzCVMEmu/tcb_mapping_corim_asymmetric_dst.cose --mock-report --features spdm_attestation --both --no-sudo --log-level info"
+            artifact-name: "corim-asymmetric-migration-test-logs"
 
           - test-name: "Policy v2 SPDM Rebind (Skip RA)"
             test-type: "spdm-rebind-skip-ra"
@@ -161,6 +170,17 @@ jobs:
             timeout-seconds: 900
             test-command: "./migtdemu.sh --policy-v2 --src-policy-file ./config/AzCVMEmu/policy_v2_signed_a.json --src-policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain_a.pem --src-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_a.json --dst-policy-file ./config/AzCVMEmu/policy_v2_signed_pmi_b.json --dst-policy-issuer-chain-file ./config/AzCVMEmu/policy_issuer_chain_b.pem --dst-servtd-tcb-mapping-file ./config/AzCVMEmu/tcb_mapping_signed_pmi_b.json --mock-report --both --no-sudo --log-level info"
             artifact-name: "policy-v2-all-chains-rotation-test-logs"
+
+          # Negative test: the CoRIM signer certificate is revoked by the
+          # signer CRL embedded in policyData.servtdCrl, so every MigTD must
+          # fail closed at policy init (PolicyError::SignerRevoked) and refuse
+          # to migrate.
+          - test-name: "Policy v2 Signer Revocation (Mock Report)"
+            test-type: "policy-v2-revoked"
+            install-jq: 'true'
+            timeout-seconds: 300
+            test-command: "./migtdemu.sh --policy-v2 --policy-file ./target/emu-corim-policy.json --signer-anchor-file ./src/policy/test/policy_v2/corim/signer_anchor.bin --servtd-corim-file ./src/policy/test/policy_v2/corim/tcb_mapping.corim --mock-report --both --no-sudo --log-level info"
+            artifact-name: "policy-v2-revoked-test-logs"
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -230,6 +250,12 @@ jobs:
           export SPDM_CONFIG="$(pwd)/config/spdm_config.json"
           cargo build --features "AzCVMEmu,policy_v2,test_disable_ra_and_accept_all,spdm_attestation" --no-default-features
 
+      - name: Build MigTD for signer revocation test
+        if: matrix.test-type == 'policy-v2-revoked'
+        run: |
+          echo "Prebuilding MigTD so the negative-test timeout covers runtime, not compilation..."
+          cargo build --release --features "AzCVMEmu,policy_v2,test_mock_report" --no-default-features
+
       - name: Verify emulation script
         if: matrix.test-type == 'skip-ra' || matrix.test-type == 'rebind-v1-skip-ra' || matrix.test-type == 'rebind-v2-skip-ra' || matrix.test-type == 'spdm-skip-ra' || matrix.test-type == 'spdm-rebind-skip-ra'
         run: |
@@ -248,6 +274,7 @@ jobs:
         run: |
           chmod +x ./migtdemu.sh
           chmod +x ./sh_script/build_AzCVMEmu_policy_and_test.sh
+          chmod +x ./sh_script/gen_asymmetric_servtd_corim_fixture.sh
 
       - name: Generate policy files
         if: matrix.install-jq == 'true'
@@ -258,11 +285,14 @@ jobs:
           ls -la config/AzCVMEmu/policy_v2_signed*.json config/AzCVMEmu/policy_issuer_chain*.pem
 
       - name: Prepare signed CoRIM policy
-        if: matrix.test-type == 'policy-v2-corim' || matrix.test-type == 'spdm-policy-v2-corim-identity'
+        if: matrix.test-type == 'policy-v2-corim' || matrix.test-type == 'spdm-policy-v2-corim-identity' || matrix.test-type == 'policy-v2-revoked'
         run: |
           identity_args=()
           if [[ "${{ matrix.test-type }}" == "spdm-policy-v2-corim-identity" ]]; then
             identity_args+=(--with-identity)
+          fi
+          if [[ "${{ matrix.test-type }}" == "policy-v2-revoked" ]]; then
+            identity_args+=(--revoked)
           fi
           python3 sh_script/prepare_AzCVMEmu_corim_policy.py \
             --base config/AzCVMEmu/policy_v2_signed.json \
@@ -276,6 +306,10 @@ jobs:
           jq -c '.policyData.policy[0].global.tcb.tcbDate.reference = "self"' \
             config/AzCVMEmu/policy_v2_signed.json > target/emu-policy-v2-self.json
 
+      - name: Generate asymmetric CoRIM fixtures
+        if: matrix.test-type == 'corim-asymmetric-migration'
+        run: ./sh_script/gen_asymmetric_servtd_corim_fixture.sh
+
       - name: Run test
         id: test_run
         run: |
@@ -288,6 +322,31 @@ jobs:
           set -e
           
           echo "Test completed with exit code: $EXIT_CODE"
+
+          # Negative test: a revoked TCB-mapping signer must make every MigTD
+          # fail closed at policy init (before any migration), logging
+          # PolicyError::SignerRevoked. Its presence is the definitive proof
+          # the revocation control fired — the MigTD crashes at boot, so it can
+          # never complete a migration. Pass on that evidence.
+          if [[ "${{ matrix.test-type }}" == "policy-v2-revoked" ]]; then
+            if [[ $EXIT_CODE -eq 0 ]]; then
+              echo "❌ Revoked-signer policy unexpectedly completed successfully"
+              echo "test_status=failed" >> $GITHUB_OUTPUT
+              exit 1
+            elif grep -aq "SignerRevoked" migtd_migration_source.log migtd_migration_destination.log dest_*_out.log 2>/dev/null; then
+              echo "✅ Revocation enforced: MigTD refused a revoked-signer policy (SignerRevoked), exit=$EXIT_CODE"
+              echo "test_status=success" >> $GITHUB_OUTPUT
+              exit 0
+            elif [[ $EXIT_CODE -eq 124 ]]; then
+              echo "❌ Revocation test timed out without reaching SignerRevoked"
+              echo "test_status=timeout" >> $GITHUB_OUTPUT
+              exit 1
+            else
+              echo "❌ Expected a SignerRevoked error in the guest logs, but none was found (exit=$EXIT_CODE)"
+              echo "test_status=failed" >> $GITHUB_OUTPUT
+              exit 1
+            fi
+          fi
           
           if [[ $EXIT_CODE -eq 0 ]]; then
             echo "✅ Test completed successfully"
@@ -308,7 +367,7 @@ jobs:
           MIGTD_EMU_BINARY="$PWD/target/release/migtd" python3 sh_script/test_migtdemu_artifacts.py
 
       - name: Check migration local quote reuse
-        if: startsWith(matrix.test-type, 'policy-v2') || startsWith(matrix.test-type, 'spdm-policy-v2')
+        if: (startsWith(matrix.test-type, 'policy-v2') && matrix.test-type != 'policy-v2-revoked') || startsWith(matrix.test-type, 'spdm-policy-v2')
         run: |
           for LOG in migtd_migration_source.log migtd_migration_destination.log; do
             COUNT=$(grep -ac "Quote generated successfully" "$LOG" || true)
@@ -424,6 +483,45 @@ jobs:
             echo "✅ Quote retry verification passed (5 failures + success on both sides)"
           fi
 
+          if [[ "${{ matrix.test-type }}" == "corim-asymmetric-migration" ]]; then
+            echo ""
+            echo "=== Verifying asymmetric peer CoRIM fixtures ==="
+            if ! jq -e '
+              (.policyData | has("servtdCollateral") | not) and
+              ([.policyData.policy[] | select(has("servtd"))] | length == 1)
+            ' \
+              config/AzCVMEmu/policy_v2_corim_asymmetric.json >/dev/null; then
+              echo "❌ Asymmetric policy does not contain exactly one CoRIM-backed servTD rule"
+              exit 1
+            fi
+            if [[ $(wc -c < config/AzCVMEmu/servtd_signer_anchor_asymmetric.bin) -ne 48 ]]; then
+              echo "❌ Asymmetric signer anchor is not 48 bytes"
+              exit 1
+            fi
+            if cmp -s config/AzCVMEmu/tcb_mapping_corim_asymmetric_src.cose \
+                      config/AzCVMEmu/tcb_mapping_corim_asymmetric_dst.cose; then
+              echo "❌ Source and destination CoRIM fixtures are byte-identical"
+              exit 1
+            fi
+            for ROLE in source destination; do
+              LOG=$(find . -maxdepth 1 -name "migtd_*_${ROLE}.log" -print -quit)
+              if [[ -n "$LOG" ]] && grep -aq "UnqualifiedMigTdInfo\|Policy v2 check failed" "$LOG"; then
+                echo "❌ $ROLE log shows a policy-check failure"
+                exit 1
+              fi
+            done
+            echo "✅ Asymmetric peer CoRIM lookup completed without policy failure"
+          fi
+
+          # Dump revocation-related log lines for the signer-revocation test.
+          if [[ "${{ matrix.test-type }}" == "policy-v2-revoked" ]]; then
+            echo ""
+            echo "=== Signer revocation log lines ==="
+            grep -a "SignerRevoked\|Failed to initialize migration policy\|revoked" \
+              migtd_migration_source.log migtd_migration_destination.log dest_*_out.log 2>/dev/null || \
+              echo "(no revocation-related lines found)"
+          fi
+
       - name: Upload test artifacts on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -438,9 +536,14 @@ jobs:
             config/AzCVMEmu/policy_v2_signed_b.json
             config/AzCVMEmu/policy_v2_signed_pm_b.json
             config/AzCVMEmu/policy_v2_signed_pmi_b.json
+            target/emu-corim-policy.json
             config/AzCVMEmu/policy_issuer_chain.pem
             config/AzCVMEmu/policy_issuer_chain_a.pem
             config/AzCVMEmu/policy_issuer_chain_b.pem
+            config/AzCVMEmu/policy_v2_corim_asymmetric.json
+            config/AzCVMEmu/servtd_signer_anchor_asymmetric.bin
+            config/AzCVMEmu/tcb_mapping_corim_asymmetric_src.cose
+            config/AzCVMEmu/tcb_mapping_corim_asymmetric_dst.cose
             target/release/migtd
           retention-days: 7
           if-no-files-found: ignore
