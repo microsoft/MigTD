@@ -47,3 +47,7 @@ config/Azure/tcb_mapping.json
 
 # Local build and package output
 out/
+
+# review tooling
+.clawpatch/
+.copilot-review-issues/
